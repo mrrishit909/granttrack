@@ -1,0 +1,229 @@
+// Everything the commission assigns to code, never to the model: calendar dates, match arithmetic,
+// the workback plan, reminders, the ICS file and the pursue gate. Pure functions with no I/O, so the
+// Worker, the landing page and the tests all run the same code.
+
+/* ---------- dates: a calendar day is a 'YYYY-MM-DD' string and never gains a time ---------- */
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], MO = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// Day numbers since 1970-01-01. Date is used only as a calendar calculator at UTC midnight; no value with a time leaves this file.
+const toDay = (s: string) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) / 864e5;
+const fromDay = (n: number) => new Date(n * 864e5).toISOString().slice(0, 10);
+
+export const isDateOnly = (s: unknown): s is string => typeof s === "string" && DATE.test(s) && fromDay(toDay(s)) === s;
+export const addDays = (d: string, n: number) => fromDay(toDay(d) + n);
+export const dayDiff = (a: string, b: string) => toDay(a) - toDay(b);
+export const mondayOf = (d: string) => addDays(d, -((new Date(toDay(d) * 864e5).getUTCDay() + 6) % 7));
+export function fmtDate(d: string, year = false): string {
+  const x = new Date(toDay(d) * 864e5);
+  return `${WD[x.getUTCDay()]} ${x.getUTCDate()} ${MO[x.getUTCMonth()]}${year ? " " + x.getUTCFullYear() : ""}`;
+}
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+/* ---------- match arithmetic: integer cents, basis points, both readings ---------- */
+
+export type MatchBasis = "total_project_cost" | "grant_amount";
+const MAX_GRANT_CENTS = 100_000_000_000; // 1 billion USD: keeps grant * 10000 inside exact integer range
+const ceilDiv = (a: number, b: number) => (a - (a % b)) / b + (a % b ? 1 : 0);
+
+// percent of total project cost: match = grant * p / (1 - p), total = grant + match (no other sources).
+// percent of grant amount:       match = grant * p,           total = grant + match.
+// A match is a minimum, so a fraction of a cent rounds up.
+export function matchFor(grantCents: number, percentBp: number, basis: MatchBasis): { basis: MatchBasis; match_cents: number; total_cents: number } {
+  if (!Number.isInteger(grantCents) || grantCents < 0 || grantCents > MAX_GRANT_CENTS) throw new RangeError("grant must be whole cents between 0 and 1 billion USD");
+  if (!Number.isInteger(percentBp) || percentBp < 0 || percentBp >= 10_000) throw new RangeError("match percent must be from 0 to under 100, in basis points");
+  const match = basis === "grant_amount" ? ceilDiv(grantCents * percentBp, 10_000) : ceilDiv(grantCents * percentBp, 10_000 - percentBp);
+  return { basis, match_cents: match, total_cents: grantCents + match };
+}
+
+// 2 CFR 200.306(b) checks kept as fields on each line: true, false, or null when nobody has confirmed it yet.
+export type MatchLine = { id: string; label: string; amount_cents: number; verifiable: boolean | null; not_other_federal: boolean | null; non_federal_source: boolean | null };
+export function lineStatus(l: MatchLine): { state: "counted" | "pending" | "excluded"; reasons: string[] } {
+  const checks: [boolean | null, string, string][] = [
+    [l.verifiable, "Not verifiable from your records", "Records not yet confirmed"],
+    [l.not_other_federal, "Already counted toward another federal award", "Not yet confirmed that it is not counted on another federal award"],
+    [l.non_federal_source, "Paid from federal funds", "Source of funds not yet confirmed"],
+  ];
+  const failed = checks.filter((c) => c[0] === false).map((c) => c[1]);
+  if (failed.length) return { state: "excluded", reasons: failed };
+  const open = checks.filter((c) => c[0] === null).map((c) => c[2]);
+  return open.length ? { state: "pending", reasons: open } : { state: "counted", reasons: [] };
+}
+
+export type MatchInput = { grant_cents: number; percent_bp: number; basis: "unconfirmed" | "none" | MatchBasis; lines: MatchLine[] };
+export function matchReview(m: MatchInput) {
+  const lines = m.lines.map((l) => ({ ...l, ...lineStatus(l) }));
+  const sum = (s: string) => lines.filter((l) => l.state === s).reduce((n, l) => n + l.amount_cents, 0);
+  const counted = sum("counted");
+  const reading = (b: MatchBasis) => { const r = matchFor(m.grant_cents, m.percent_bp, b); return { ...r, shortfall_cents: Math.max(0, r.match_cents - counted) }; };
+  const none = m.basis === "none" || m.percent_bp === 0;
+  // An unconfirmed basis is never resolved by code: both readings stay, and the status says why.
+  const readings = none ? [] : m.basis === "unconfirmed" ? [reading("total_project_cost"), reading("grant_amount")] : [reading(m.basis as MatchBasis)];
+  return {
+    status: none ? "no_match_required" as const : m.basis === "unconfirmed" ? "pending_clarification" as const : "determined" as const,
+    grant_cents: m.grant_cents, percent_bp: m.percent_bp, basis: m.basis, readings,
+    difference_cents: readings.length === 2 ? Math.abs(readings[0]!.match_cents - readings[1]!.match_cents) : 0,
+    counted_cents: counted, pending_cents: sum("pending"), excluded_cents: sum("excluded"), lines,
+  };
+}
+export type MatchReview = ReturnType<typeof matchReview>;
+
+/* ---------- workback: tasks are offsets from the deadline ---------- */
+
+export type PlanTask = { id: string; title: string; offset_days: number | null; fixed_date: string | null; fixed_status: string | null; must_precede_deadline: number | boolean; hours: number; owner_id: string | null };
+export type Lane = { id: string; name: string; title: string; weekly_hours: number; hours_exceptions: Record<string, number> };
+export const laneCapacity = (l: Lane, weekStart: string) => l.hours_exceptions[weekStart] ?? l.weekly_hours;
+
+export function buildPlan(p: { deadline: string; confirmed: boolean; baseline: string; today: string; tasks: PlanTask[]; lanes: Lane[]; weeks?: number }) {
+  const viewStart = mondayOf(p.today), nWeeks = p.weeks ?? 10;
+  const lanes = new Map(p.lanes.map((l) => [l.id, l]));
+  const load: Record<string, number> = {};
+  const key = (owner: string, weekStart: string) => `${owner}|${weekStart}`;
+  const items = p.tasks.map((t) => {
+    const fixed = t.fixed_date != null;
+    const date = fixed ? t.fixed_date! : addDays(p.deadline, -t.offset_days!);
+    const old = fixed ? date : addDays(p.baseline, -t.offset_days!);
+    const weekStart = mondayOf(date);
+    if (t.owner_id && lanes.has(t.owner_id)) load[key(t.owner_id, weekStart)] = (load[key(t.owner_id, weekStart)] ?? 0) + t.hours;
+    return { id: t.id, title: t.title, hours: t.hours, owner_id: t.owner_id, fixed, offset_days: t.offset_days, date, was: old === date ? null : old,
+      week_start: weekStart, week: dayDiff(weekStart, viewStart) / 7, was_week: dayDiff(mondayOf(old), viewStart) / 7,
+      status: (fixed ? t.fixed_status : p.confirmed ? "confirmed" : "tentative") as "confirmed" | "tentative", over: false, flags: [] as string[] };
+  });
+  const counts = { total: items.length, moved: 0, fixed: 0, past: 0, over: 0, after: 0, unowned: 0 };
+  p.tasks.forEach((t, n) => {
+    const i = items[n]!, lane = t.owner_id ? lanes.get(t.owner_id) : undefined;
+    if (i.was !== null) counts.moved++;
+    if (i.fixed) counts.fixed++;
+    if (i.date < p.today) { counts.past++; i.flags.push("In the past"); }
+    if (lane && load[key(lane.id, i.week_start)]! > laneCapacity(lane, i.week_start)) { i.over = true; counts.over++; i.flags.push("Over-capacity week"); }
+    if (t.must_precede_deadline && i.date > p.deadline) { counts.after++; i.flags.push("Falls after the deadline"); }
+    if (!t.owner_id) { counts.unowned++; i.flags.push("No owner"); }
+  });
+  items.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : b.hours - a.hours || (a.id < b.id ? -1 : 1)));
+  const weeks = Array.from({ length: nWeeks }, (_, w) => ({ index: w, start: addDays(viewStart, w * 7) }));
+  return { deadline: p.deadline, confirmed: p.confirmed, baseline: p.baseline, today: p.today, view_start: viewStart, weeks, items, load, counts };
+}
+export type Plan = ReturnType<typeof buildPlan>;
+export type PlanItem = Plan["items"][number];
+export const loadOf = (plan: Plan, owner: string, weekStart: string) => plan.load[`${owner}|${weekStart}`] ?? 0;
+
+// The sentence the live region speaks after every move.
+export function planSentence(plan: Plan): string {
+  const c = plan.counts, n = dayDiff(plan.deadline, plan.baseline);
+  const tail = `${plural(c.past, "task")} in the past, ${c.over} in an over-capacity week${c.after ? `, ${plural(c.after, "fixed date")} now after the deadline` : ""}.`;
+  return n === 0
+    ? `Deadline ${fmtDate(plan.deadline, true)}, ${plan.confirmed ? "Confirmed" : "Tentative"}. No tasks moved. ${tail}`
+    : `Deadline moved ${plural(Math.abs(n), "day")} ${n < 0 ? "earlier" : "later"} to ${fmtDate(plan.deadline, true)}, ${plan.confirmed ? "Confirmed" : "Tentative until confirmed"}. ${plural(c.moved, "task")} moved, ${plural(c.fixed, "fixed date")} stayed. ${tail}`;
+}
+
+// Confirmed versus tentative is stored, never inferred from colour or position. A date the reviewer moved is tentative
+// until someone says the funder confirmed it; landing on the funder's own published confirmed date is confirmed.
+export function nextDeadline(cur: { date: string; confirmed: boolean }, published: { date: string; confirmed: boolean }, req: { date: string; confirmed?: boolean }) {
+  const confirmed = req.confirmed ?? (req.date === cur.date ? cur.confirmed : req.date === published.date && published.confirmed);
+  return { date: req.date, confirmed };
+}
+
+/* ---------- reminders: only from a confirmed deadline, at 09:00 in the member's time zone ---------- */
+
+function zoneOffsetMs(utcMs: number, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" }).formatToParts(new Date(utcMs));
+  const v = (t: string) => Number(parts.find((x) => x.type === t)!.value);
+  return Date.UTC(v("year"), v("month") - 1, v("day"), v("hour"), v("minute"), v("second")) - utcMs;
+}
+// A reminder is an instant, so this is the one place a time of day exists. The deadline it derives from stays a date.
+export function zonedToUtc(date: string, hour: number, timeZone: string): string {
+  const wall = toDay(date) * 864e5 + hour * 36e5;
+  const first = wall - zoneOffsetMs(wall, timeZone);
+  return new Date(wall - zoneOffsetMs(first, timeZone)).toISOString(); // second pass settles a daylight-saving boundary
+}
+export const REMINDER_DAYS = [7, 1], REMINDER_HOUR = 9;
+export function reminders(deadline: string, confirmed: boolean, timeZone: string, today?: string) {
+  if (!confirmed) return [];
+  return REMINDER_DAYS.map((d) => ({ days_before: d, date: addDays(deadline, -d), local_time: `${String(REMINDER_HOUR).padStart(2, "0")}:00`, time_zone: timeZone,
+    at_utc: zonedToUtc(addDays(deadline, -d), REMINDER_HOUR, timeZone) })).filter((r) => !today || r.date >= today);
+}
+
+/* ---------- ICS: all-day VALUE=DATE events, tentative ones marked, nothing with a clock time ---------- */
+
+export type IcsEvent = { uid: string; date: string; summary: string; status: "confirmed" | "tentative"; description?: string; alarm_days_before?: number[] };
+const icsText = (s: string) => s.replace(/\\/g, "\\\\").replace(/([,;])/g, "\\$1").replace(/\r?\n/g, "\\n");
+const bytes = (s: string) => new TextEncoder().encode(s).length;
+function fold(line: string): string { // RFC 5545 3.1: lines of at most 75 octets, continuation lines start with a space
+  let out = "", cur = "";
+  for (const ch of line) { if (bytes(cur + ch) > (out ? 74 : 75)) { out += (out ? "\r\n " : "") + cur; cur = ""; } cur += ch; }
+  return out + (out ? "\r\n " : "") + cur;
+}
+// stamp is the export's creation instant (DTSTAMP must be UTC date-time); it is the only time value in the file.
+export function buildIcs(cal: { name: string; stamp: string; events: IcsEvent[] }): string {
+  const z = (d: string) => { if (!isDateOnly(d)) throw new RangeError(`not a calendar date: ${d}`); return d.replace(/-/g, ""); };
+  const stamp = cal.stamp.replace(/[-:]|\.\d+/g, "");
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//GrantTrack//Workback export//EN", "CALSCALE:GREGORIAN", `X-WR-CALNAME:${icsText(cal.name)}`];
+  for (const e of cal.events) {
+    lines.push("BEGIN:VEVENT", `UID:${e.uid}`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${z(e.date)}`, `DTEND;VALUE=DATE:${z(addDays(e.date, 1))}`,
+      `SUMMARY:${icsText(e.summary)}`, `STATUS:${e.status === "confirmed" ? "CONFIRMED" : "TENTATIVE"}`, "TRANSP:TRANSPARENT");
+    if (e.description) lines.push(`DESCRIPTION:${icsText(e.description)}`);
+    // Alarms exist only on confirmed events. An all-day event starts at local midnight in the reader's own zone, so 09:00 the day before is 15 hours earlier.
+    if (e.status === "confirmed") for (const d of e.alarm_days_before ?? [])
+      lines.push("BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${icsText(e.summary)}`, `TRIGGER:-PT${d * 24 - REMINDER_HOUR}H`, "END:VALARM");
+    lines.push("END:VEVENT");
+  }
+  lines.push("END:VCALENDAR");
+  return lines.map(fold).join("\r\n") + "\r\n";
+}
+
+// Reads the file back. Used by the tests that reopen an export; strict enough to fail on a malformed file.
+export function parseIcs(text: string) {
+  const lines = text.replace(/\r\n[ \t]/g, "").split("\r\n").filter(Boolean);
+  if (lines[0] !== "BEGIN:VCALENDAR" || lines.at(-1) !== "END:VCALENDAR") throw new Error("not a VCALENDAR");
+  const un = (s: string) => s.replace(/\\n/g, "\n").replace(/\\([,;\\])/g, "$1");
+  const events: { props: Record<string, string>; params: Record<string, string>; alarms: string[] }[] = [];
+  let ev: (typeof events)[number] | null = null, inAlarm = false;
+  for (const l of lines) {
+    if (l === "BEGIN:VEVENT") { if (ev) throw new Error("nested VEVENT"); ev = { props: {}, params: {}, alarms: [] }; continue; }
+    if (l === "END:VEVENT") { if (!ev) throw new Error("END without BEGIN"); events.push(ev); ev = null; continue; }
+    if (l === "BEGIN:VALARM") { inAlarm = true; continue; }
+    if (l === "END:VALARM") { inAlarm = false; continue; }
+    if (!ev) continue;
+    const at = l.indexOf(":"); if (at < 0) throw new Error(`bad line: ${l}`);
+    const [name, ...params] = l.slice(0, at).split(";"), value = un(l.slice(at + 1));
+    if (inAlarm) { if (name === "TRIGGER") ev.alarms.push(value); continue; }
+    ev.props[name!] = value; ev.params[name!] = params.join(";");
+  }
+  if (ev) throw new Error("unterminated VEVENT");
+  return events.map((e) => ({ uid: e.props.UID!, start: e.props.DTSTART!, end: e.props.DTEND!, start_params: e.params.DTSTART!, end_params: e.params.DTEND!,
+    summary: e.props.SUMMARY!, status: e.props.STATUS!, alarms: e.alarms }));
+}
+
+/* ---------- eligibility gate: fit and readiness never enter it ---------- */
+
+export type Verdict = "met" | "not_met" | "unknown";
+// What a model assessment is allowed to become. A quote that is not in the guidance proves nothing either way,
+// and "met" needs an evidence record that exists in this workspace.
+export function effectiveVerdict(assessment: Verdict, spanVerified: boolean, evidenceExists: boolean): Verdict {
+  if (!spanVerified) return "unknown";
+  if (assessment === "met" && !evidenceExists) return "unknown";
+  return assessment;
+}
+export function eligibility(conditions: { verdict: Verdict }[]) {
+  const conflicts = conditions.filter((c) => c.verdict === "not_met").length, unknown = conditions.filter((c) => c.verdict === "unknown").length;
+  return { state: !conditions.length ? "not_reviewed" as const : conflicts ? "conflict" as const : unknown ? "unresolved" as const : "clear" as const, conflicts, unknown };
+}
+// The signature takes no fit score and no readiness: nothing a reviewer scores can reach this decision.
+export function decisionBlocked(decision: "pursue" | "pass" | "undecided", e: ReturnType<typeof eligibility>, reviewIsCurrent: boolean): { code: string; message: string } | null {
+  if (decision !== "pursue") return null;
+  if (e.state === "not_reviewed") return { code: "not_reviewed", message: "Run the eligibility review before recording a decision to pursue." };
+  if (e.state === "conflict") return { code: "eligibility_conflict", message: "An eligibility rule is not met. Pursue cannot be recorded, whatever the fit score." };
+  if (!reviewIsCurrent) return { code: "review_stale", message: "The notice was amended after the eligibility review. Review the current version before recording a decision to pursue." };
+  return null;
+}
+
+/* ---------- source freshness ---------- */
+
+export const STALE_AFTER_DAYS = 7;
+export function freshness(r: { last_ok_at: string | null; last_attempt_at: string | null; last_error: string | null }, today: string) {
+  const age = r.last_ok_at ? dayDiff(today, r.last_ok_at.slice(0, 10)) : null;
+  const failed = !!r.last_error && (!r.last_ok_at || (r.last_attempt_at ?? "") > r.last_ok_at);
+  return { state: failed ? "failed" as const : age == null ? "never" as const : age > STALE_AFTER_DAYS ? "stale" as const : "fresh" as const, age_days: age };
+}
+
+export const usd = (cents: number) => `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
