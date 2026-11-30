@@ -1,6 +1,7 @@
 User-agent: *
 Allow: /$
 Allow: /pricing$
+Allow: /walkthrough$
 Disallow: /api/
 Disallow: /season
 Disallow: /notices

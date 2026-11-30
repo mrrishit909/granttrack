@@ -7,6 +7,7 @@ import { Landing } from "./Landing";
 import { Season } from "./Season";
 import { Checklist, NotFound, Notices, Organization, PrintChecklist, Records } from "./Pages";
 import { Pricing } from "./Pricing";
+import { Walkthrough } from "./Walkthrough";
 
 /* ---------- routing ---------- */
 const listen = (f: () => void) => { addEventListener("popstate", f); return () => removeEventListener("popstate", f); };
@@ -28,7 +29,7 @@ export const useApp = () => useContext(AppCtx);
 
 const NAV = [["/", "Overview"], ["/season", "Season"], ["/notices", "Notices"], ["/checklist", "Checklist"], ["/records", "Records"], ["/organization", "Profile"]] as const;
 const TITLES: Record<string, string> = { "/": "GrantTrack: one funding window in the weeks your team has", "/season": "Sample season, Riverbend · GrantTrack", "/notices": "Notices and sources · GrantTrack",
-  "/checklist": "Materials checklist · GrantTrack", "/records": "Decision records · GrantTrack", "/organization": "Organization profile · GrantTrack", "/pricing": "Pricing (hypothesis, not on sale) · GrantTrack" };
+  "/checklist": "Materials checklist · GrantTrack", "/records": "Decision records · GrantTrack", "/organization": "Organization profile · GrantTrack", "/pricing": "Pricing (hypothesis, not on sale) · GrantTrack", "/walkthrough": "Walkthrough: what moves when the deadline does · GrantTrack" };
 
 function App() {
   const url = useUrl(), path = url.pathname;
@@ -90,7 +91,7 @@ function App() {
           <span className="org illus">Sample data. Every name and figure is fictional.</span>
         </div>
       </header>
-      {session && path !== "/" && path !== "/pricing" && known && !isPrint && (
+      {session && path !== "/" && path !== "/pricing" && path !== "/walkthrough" && known && !isPrint && (
         <div className="sample">
           <div className="wrap">
             <span className="illus"><b>Sample workspace.</b> {session.analysis_mode === "recorded" ? session.recorded_label + "." : "Live review is on for this workspace."}</span>
@@ -107,12 +108,13 @@ function App() {
           : path === "/records" ? <Gate><Records /></Gate>
           : path === "/organization" ? <Gate><Organization /></Gate>
           : path === "/pricing" ? <Pricing />
+          : path === "/walkthrough" ? <Walkthrough />
           : isPrint ? <Gate><PrintChecklist id={path.slice("/checklist/print/".length)} /></Gate>
           : <NotFound />}
       </main>
       {!isPrint && <footer className="site-foot"><div className="wrap">
         <span className="illus">GrantTrack sample. Every organization, person, funder and figure shown is fictional.</span>
-        <Link to="/pricing">Pricing and pilot</Link>
+        <span className="foot-links"><Link to="/walkthrough">Two-minute walkthrough</Link><Link to="/pricing">Pricing and pilot</Link></span>
       </div></footer>}
       <p className="sr" role="status" aria-live="polite" id="live">{live}</p>
     </AppCtx.Provider>
@@ -138,6 +140,13 @@ function Gate({ children }: { children: ReactNode }) {
       <p className="flag" role="alert">{msg}</p>
     </div></div>
   );
+}
+
+// Deleting takes two presses: the first asks, the second does it. No modal, and the keyboard path is the same as the pointer path.
+export function ConfirmDelete({ what, off, onDelete }: { what: string; off: boolean; onDelete: () => void }) {
+  const [asking, setAsking] = useState(false);
+  if (!asking) return <button type="button" className="btn del" disabled={off} onClick={() => setAsking(true)}>Delete {what}</button>;
+  return <span className="confirm" role="group" aria-label={`Delete ${what}?`}>Delete this {what}? <button type="button" className="btn del" onClick={() => { setAsking(false); onDelete(); }}>Yes, delete</button> <button type="button" className="btn" onClick={() => setAsking(false)}>Keep</button></span>;
 }
 
 export function Failure({ error, retry }: { error: ApiError; retry: () => unknown }) {

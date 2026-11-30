@@ -1,8 +1,8 @@
 // Secondary screens: notices with sources and the guidance viewer, the materials checklist with its printable export, records, 404.
 import { useEffect, useState, type ReactNode } from "react";
 import fixture from "../fixtures/synthetic-case.json";
-import { ApiError, Word, api, fmtDate, fmtStamp, pct, usd, useApi, type DecisionSnapshot, type ExportSnapshot, type Feed, type MaterialsView, type OpportunityView, type Source } from "./api";
-import { Failure, Link, navigate, useApp } from "./main";
+import { ApiError, Word, api, fmtDate, fmtStamp, pct, usd, useApi, type DecisionSnapshot, type ExportSnapshot, type Feed, type MaterialsView, type OpportunityView, type PlanView, type Source } from "./api";
+import { ConfirmDelete, Failure, Link, navigate, useApp } from "./main";
 import { Exports, OppColumn } from "./Season";
 
 const A = fixture.ids.riverbend;
@@ -54,6 +54,8 @@ export function Notices({ url }: { url: URL }) {
   return (
     <div className="wrap page">
       <h1 tabIndex={-1}>Notices and sources</h1>
+      <div className="panes">
+      <div className="pane-list">
       <section aria-labelledby="src-h">
         <h2 id="src-h">Sources</h2>
         <ul className="sources">
@@ -94,7 +96,9 @@ export function Notices({ url }: { url: URL }) {
           <ul className="dismissed">{gone.map((o) => <li key={o.external_id} data-dismissed={o.external_id}>{o.title}, {o.funder_name} <button type="button" className="btn" disabled={busy || !canEdit} onClick={() => void act(o.external_id, "restore", o.title)}>Restore<span className="sr"> {o.title}</span></button></li>)}</ul>
         </>}
       </section>
+      </div>
 
+      <div className="pane-detail">
       <section aria-labelledby="g-h" className="guidance">
         <h2 id="g-h">Guidance</h2>
         {opp.error ? <div role="alert"><p>{opp.error.message}</p><button type="button" className="btn" onClick={() => void opp.reload()}>Try again</button></div>
@@ -122,8 +126,10 @@ export function Notices({ url }: { url: URL }) {
         <section aria-labelledby="rv-h" className="review">
           <h2 id="rv-h">Eligibility review</h2>
           {v.pursuit ? <div className="opp solo" data-opp={v.id}><OppColumn key={v.id} v={v as Parameters<typeof OppColumn>[0]["v"]} set={opp.set as never} reload={async () => { await Promise.all([opp.reload(), feed.reload()]); }} after={() => void feed.reload()} /></div>
-            : <div className="empty"><p><strong>Not saved yet.</strong> Save this opportunity from the feed above to review its eligibility against your evidence and record a decision.</p></div>}
+            : <div className="empty"><p><strong>Not saved yet.</strong> Save this opportunity from the feed to review its eligibility against your evidence and record a decision.</p></div>}
         </section>)}
+      </div>
+      </div>
     </div>
   );
 }
@@ -152,6 +158,12 @@ export function Checklist() {
     catch (e) { text = (e as ApiError).message; await m.reload(); }
     setMsg(text); say(text);
   };
+  const change = async (path: string, method: string, body: object | undefined, done: string) => {
+    let text: string;
+    try { const r = await api<{ materials: MaterialsView }>(path, method, body); m.set(r.materials); text = done; }
+    catch (e) { text = (e as ApiError).message; await m.reload(); }
+    setMsg(text); say(text);
+  };
   const d = m.data, st = d.deadline.confirmed ? "confirmed" : "tentative";
   return (
     <div className="wrap page">
@@ -167,7 +179,8 @@ export function Checklist() {
             {d.materials.map((r) => (
               <tr key={r.id} data-material={r.id}>
                 <th scope="row"><span className="illus">{r.kind}</span>{r.title}{r.evidence && <span className="small quiet">On file: {r.evidence}</span>}
-                  <Rename key={r.version} title={r.title} off={!canEdit} save={(title) => void edit(r, { title }, `Renamed to "${title}". Logged.`)} /></th>
+                  <Rename key={r.version} title={r.title} off={!canEdit} save={(title) => void edit(r, { title }, `Renamed to "${title}". Logged.`)}
+                    remove={() => void change(`/api/materials/${r.id}?version=${r.version}`, "DELETE", undefined, `${r.title}: deleted from the checklist. Logged.`)} /></th>
                 <td data-label="Status">
                   <select className={r.status === "in_hand" ? "confirmed" : "tentative"} aria-label={`Status of ${r.title}`} value={r.status} disabled={!canEdit} onChange={(e) => void edit(r, { status: e.target.value }, `${r.title}: status set to ${STATUS[e.target.value]}. Logged.`)}>
                     {Object.entries(STATUS).map(([k, w]) => <option key={k} value={k}>{w}</option>)}
@@ -184,6 +197,7 @@ export function Checklist() {
               </tr>))}
           </tbody>
         </table>)}
+      <AddMaterial off={!canEdit} add={(body, done) => void change(`/api/pursuits/${A}/materials`, "POST", body, `${(body as { title: string }).title}: added to the checklist.`).then(done)} />
       <section aria-labelledby="ex-h" className="export">
         <h2 id="ex-h">Export</h2>
         <Exports externalId={A} />
@@ -193,13 +207,41 @@ export function Checklist() {
 }
 
 const STATUS: Record<string, string> = { missing: "Missing", requested: "Requested", drafting: "Drafting", in_hand: "In hand" };
-function Rename({ title, off, save }: { title: string; off: boolean; save: (t: string) => void }) {
+function AddMaterial({ off, add }: { off: boolean; add: (body: object, done: () => void) => void }) {
+  const plan = useApi<PlanView>(`/api/pursuits/${A}/plan`);
+  const [title, setTitle] = useState(""), [kind, setKind] = useState("attachment"), [task, setTask] = useState("");
+  const [bad, setBad] = useState("");
+  const submit = () => {
+    if (title.trim().length < 2) return setBad("Name the item.");
+    if (!task) return setBad("Choose the workback task that produces it. Its owner and date become the item's.");
+    setBad("");
+    add({ title: title.trim(), kind, task_id: task }, () => { setTitle(""); setTask(""); });
+  };
+  return (
+    <details className="adder" data-add="material">
+      <summary>Add a checklist item</summary>
+      <div className="adder-form">
+        <label>Item <input type="text" maxLength={200} value={title} disabled={off} onChange={(e) => setTitle(e.target.value)} /></label>
+        <label>Kind <select value={kind} disabled={off} onChange={(e) => setKind(e.target.value)}>{["attachment", "letter", "budget", "budget evidence", "narrative", "form"].map((k) => <option key={k}>{k}</option>)}</select></label>
+        <label>Produced by task <select value={task} disabled={off || !plan.data} onChange={(e) => setTask(e.target.value)}>
+          <option value="">{plan.data ? "Choose a task" : "Loading tasks"}</option>
+          {plan.data?.plan.items.map((i) => <option key={i.id} value={i.id}>{fmtDate(i.date)}: {i.title.slice(0, 70)}</option>)}
+        </select></label>
+        <button type="button" className="btn" disabled={off} onClick={submit}>Add item</button>
+      </div>
+      {bad && <p className="flag" role="alert">{bad}</p>}
+    </details>
+  );
+}
+
+function Rename({ title, off, save, remove }: { title: string; off: boolean; save: (t: string) => void; remove: () => void }) {
   const [t, setT] = useState(title);
   return (
     <details className="rename">
-      <summary>Rename<span className="sr"> {title}</span></summary>
+      <summary>Rename or delete<span className="sr"> {title}</span></summary>
       <label>Name <input type="text" maxLength={200} value={t} disabled={off} onChange={(e) => setT(e.target.value)} /></label>
-      <button type="button" className="btn" disabled={off || t.trim().length < 2 || t.trim() === title} onClick={() => save(t.trim())}>Save name</button>
+      <button type="button" className="btn" disabled={off || t.trim().length < 2 || t.trim() === title} onClick={() => save(t.trim())}>Save name</button>{" "}
+      <ConfirmDelete what="item" off={off} onDelete={remove} />
     </details>
   );
 }
@@ -239,7 +281,7 @@ export function PrintChecklist({ id }: { id: string }) {
 type Decisions = { decisions: { id: string; external_id: string; opp_version: number; current_version: number; stale: boolean; decision: string; decided_at: string; snapshot: DecisionSnapshot }[] };
 type Audit = { events: { id: number; at: string; action: string; subject: string; actor_name: string }[] };
 type Usage = { analysis_mode: string; live_available: boolean; jobs: { id: string; kind: string; status: string; mode: string; error: string | null; created_at: string; input: string }[]; calls: { runs: number } };
-const ACTION: Record<string, string> = { "demo.start": "opened the sample", "demo.reset": "reset the sample", "demo.actor": "switched actor", "deadline.move": "moved the deadline for", "task.assign": "changed the owner of", "task.update": "edited task",
+const ACTION: Record<string, string> = { "demo.start": "opened the sample", "demo.reset": "reset the sample", "demo.actor": "switched actor", "deadline.move": "moved the deadline for", "task.assign": "changed the owner of", "task.update": "edited task", "task.create": "added task", "task.delete": "deleted task", "material.create": "added checklist item", "material.delete": "deleted checklist item", "match_line.create": "added match line", "match_line.delete": "deleted match line",
   "material.update": "edited checklist item", "match_line.update": "edited match line", "org.update": "edited the organization profile", "opportunity.save": "saved", "opportunity.dismiss": "dismissed", "opportunity.restore": "restored",
   "decision.record": "recorded a decision on", "pursuit.update": "changed reviewer inputs for", "source.refresh": "checked for updates from", "source.refresh_failed": "tried a refresh that failed from", "job.create": "started a review, run", "job.cancel": "cancelled run", "export.create": "created export" };
 const ELIG: Record<string, string> = { conflict: "Not eligible", clear: "Every rule met", not_reviewed: "Not reviewed", unresolved: "No rule failed" };

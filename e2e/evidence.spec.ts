@@ -39,7 +39,7 @@ for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844]] as cons
       await expect(page.getByRole("dialog")).toBeVisible();
       await page.screenshot({ path: `evidence/task-sheet-${w}x${h}.png` });
       await page.keyboard.press("Escape");
-      for (const p of ["notices", "checklist", "records", "organization", "pricing"]) {
+      for (const p of ["notices", "checklist", "records", "organization", "pricing", "walkthrough"]) {
         await page.goto(`/${p}`);
         await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
         await expect(page.locator("main [aria-busy]")).toHaveCount(0);
