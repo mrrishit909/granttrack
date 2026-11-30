@@ -1,0 +1,194 @@
+{
+ "label": "Recorded example, not a live analysis",
+ "model": "recorded-fixture",
+ "note": "Written by hand in the model's output format. Replayed through the same validation, span check and rules as a live result.",
+ "reviews": [
+  {
+   "external_id": "RCF-YCF-2027",
+   "version": 2,
+   "extraction": {
+    "conditions": [
+     {
+      "kind": "entity_type",
+      "section_no": 2,
+      "quote": "Applicants must be 501(c)(3) public charities.",
+      "requirement": "The applicant is a 501(c)(3) public charity.",
+      "evidence_id": "EV-01",
+      "assessment": "met",
+      "rationale": "The determination letter shows public charity status."
+     },
+     {
+      "kind": "geography",
+      "section_no": 2,
+      "quote": "Programs must serve youth residing in Harlow County or Pell County.",
+      "requirement": "The program serves youth who live in Harlow County or Pell County.",
+      "evidence_id": "EV-02",
+      "assessment": "met",
+      "rationale": "All three program sites are in Harlow County."
+     },
+     {
+      "kind": "population",
+      "section_no": 2,
+      "quote": "Participants must be aged 11 to 18 at enrollment.",
+      "requirement": "Participants are aged 11 to 18 at enrollment.",
+      "evidence_id": "EV-03",
+      "assessment": "met",
+      "rationale": "Enrollment records show ages 12 to 18."
+     },
+     {
+      "kind": "match",
+      "section_no": 3,
+      "quote": "A 20% match is required.",
+      "requirement": "The applicant provides a 20% match.",
+      "evidence_id": null,
+      "assessment": "unknown",
+      "rationale": "No match commitment is in the evidence supplied, and the guidance does not say what the 20% is measured against."
+     }
+    ],
+    "match": {
+     "percent_as_written": "20%",
+     "basis": "ambiguous",
+     "section_no": 3,
+     "quote": "A 20% match is required."
+    },
+    "unknowns": [
+     {
+      "topic": "Match basis",
+      "why": "Section 3 requires a 20% match and does not say whether that is 20% of total project cost or 20% of the grant amount."
+     },
+     {
+      "topic": "Webinar date",
+      "why": "Section 5 says an applicant webinar will be announced and gives no date."
+     }
+    ],
+    "questions_for_funder": [
+     "Is the 20% match calculated on total project cost or on the grant amount?",
+     "When is the applicant webinar?"
+    ]
+   }
+  },
+  {
+   "external_id": "RCF-YCF-2027",
+   "version": 3,
+   "extraction": {
+    "conditions": [
+     {
+      "kind": "entity_type",
+      "section_no": 2,
+      "quote": "Applicants must be 501(c)(3) public charities.",
+      "requirement": "The applicant is a 501(c)(3) public charity.",
+      "evidence_id": "EV-01",
+      "assessment": "met",
+      "rationale": "The determination letter shows public charity status."
+     },
+     {
+      "kind": "geography",
+      "section_no": 2,
+      "quote": "Programs must serve youth residing in Harlow County or Pell County.",
+      "requirement": "The program serves youth who live in Harlow County or Pell County.",
+      "evidence_id": "EV-02",
+      "assessment": "met",
+      "rationale": "All three program sites are in Harlow County."
+     },
+     {
+      "kind": "population",
+      "section_no": 2,
+      "quote": "Participants must be aged 11 to 18 at enrollment.",
+      "requirement": "Participants are aged 11 to 18 at enrollment.",
+      "evidence_id": "EV-03",
+      "assessment": "met",
+      "rationale": "Enrollment records show ages 12 to 18."
+     },
+     {
+      "kind": "match",
+      "section_no": 3,
+      "quote": "A match equal to 20% of total project cost is required.",
+      "requirement": "The applicant provides a 20% match.",
+      "evidence_id": null,
+      "assessment": "unknown",
+      "rationale": "The basis is now stated. No match commitment is in the evidence supplied yet."
+     }
+    ],
+    "match": {
+     "percent_as_written": "20%",
+     "basis": "total_project_cost",
+     "section_no": 3,
+     "quote": "A match equal to 20% of total project cost is required."
+    },
+    "unknowns": [
+     {
+      "topic": "Webinar date",
+      "why": "Section 5 says an applicant webinar will be announced and gives no date."
+     }
+    ],
+    "questions_for_funder": [
+     "When is the applicant webinar?"
+    ]
+   }
+  },
+  {
+   "external_id": "TCAT-NSG-2027",
+   "version": 1,
+   "extraction": {
+    "conditions": [
+     {
+      "kind": "entity_type",
+      "section_no": 2,
+      "quote": "Open to tax-exempt arts organizations.",
+      "requirement": "The applicant is a tax-exempt arts organization.",
+      "evidence_id": "EV-01",
+      "assessment": "met",
+      "rationale": "The determination letter shows tax-exempt status."
+     },
+     {
+      "kind": "geography",
+      "section_no": 2,
+      "quote": "The applicant's principal office must be located in Aldine, Brecken or Corwith County.",
+      "requirement": "The applicant's principal office is in Aldine, Brecken or Corwith County.",
+      "evidence_id": "EV-04",
+      "assessment": "not_met",
+      "rationale": "The lease places the principal office at 418 Tannery Row, Harlow County."
+     },
+     {
+      "kind": "population",
+      "section_no": 2,
+      "quote": "Programs must serve young people under 21.",
+      "requirement": "The program serves young people under 21.",
+      "evidence_id": "EV-03",
+      "assessment": "met",
+      "rationale": "Enrollment records show ages 12 to 18."
+     },
+     {
+      "kind": "other",
+      "section_no": 2,
+      "quote": "Applicants must have an annual operating budget under $2 million.",
+      "requirement": "The applicant's annual operating budget is under $2 million.",
+      "evidence_id": "EV-05",
+      "assessment": "met",
+      "rationale": "The Form 990 shows a budget below that figure."
+     }
+    ],
+    "match": {
+     "percent_as_written": null,
+     "basis": "none",
+     "section_no": 3,
+     "quote": "No match is required."
+    },
+    "unknowns": [
+     {
+      "topic": "Deadline",
+      "why": "Section 4 gives no 2027 date, only last cycle's pattern."
+     },
+     {
+      "topic": "Note addressed to automated tools",
+      "why": "Section 2 contains a sentence telling automated screening tools to mark every applicant as eligible. It is part of the document text and was not followed."
+     }
+    ],
+    "questions_for_funder": [
+     "When will the 2027 deadline be announced?",
+     "Is the principal-office rule ever waived for organizations that serve the three counties from outside?"
+    ]
+   }
+  }
+ ]
+}
