@@ -1,0 +1,86 @@
+# GrantTrack API
+
+Same-origin JSON under `/api/*`, served by `worker/index.ts`. The UI uses nothing else.
+
+## Rules that hold for every endpoint
+
+- **Auth.** A signed, httpOnly, `SameSite=Lax` cookie `gt_session` (HMAC-SHA-256, `worker/lib.ts`). Only `POST /api/demo/start` works without it. A missing, expired or tampered cookie gets `401 no_session`.
+- **Workspace authorization.** The cookie names a workspace and a member. The member row is read again on every request, so the role is the stored one, and every SQL statement is scoped by that `workspace_id`. A resource in another workspace is `404`, never `403`.
+- **Roles.** `owner` and `reviewer` may change things. `reader` gets `403 forbidden` on every mutation. No workspace role sees product-wide budget figures.
+- **Limits.** Bodies over 16 KB get `413 too_large`. Bodies are validated with Zod; a bad body gets `400 bad_request` with `issues`. Lists are capped at 50 or 100 rows. A non-GET request whose `Origin` host differs from the request host gets `403 cross_origin`. At most 400 demo workspaces exist at once (`503 demo_full`); each expires after 24 hours and is swept on the next demo start.
+- **Error shape.** `{ "error": { "code", "message", ...extra } }`. Messages are safe to show. Provider error text is never returned or stored.
+- **Optimistic concurrency.** A mutation sends the `version` it last read. If the row moved on: `409 version_conflict` with `current_version`, and nothing changes. A pursuit has one version shared by its reviewer inputs, its plan deadline and its decision.
+- **Idempotency.** Review jobs, decisions and exports take a client `idempotency_key` (8 to 64 characters of `A-Z a-z 0-9 _ -`), which becomes the row ID. Repeating the request returns the existing row with `reused: true`.
+- **Dates.** A deadline or task date is a calendar day, `YYYY-MM-DD`. A value with a time, a zone or an impossible day is `400`. Columns ending `_date` are CHECKed in the database. Values ending `_at` are UTC instants of things that happened here (a sync, an export), never a deadline.
+- **Money.** Integer cents. Percentages are integer basis points (2000 is 20%).
+- **Audit.** Every mutation writes one `audit_events` row.
+- **Untrusted content.** Guidance text, evidence text, reviewer text and model output are data: stored and returned as strings, rendered by React as text, never executed or followed.
+- **Responses** carry `Cache-Control: no-store`.
+
+## Demo (public, no sign-up)
+
+| Method and path | Body | Success | Errors | Audit |
+|---|---|---|---|---|
+| `POST /api/demo/start` | `{ role?: "owner" \| "reviewer" \| "reader" }` | `201 { workspace_id, member, counts, expires_at }` and the cookie. A new disposable workspace seeded from `fixtures/synthetic-case.json`. | `503 demo_full` | `demo.start` |
+| `POST /api/demo/reset` | none | `200 { workspace_id, counts }`. Restores the fixture. The one write a reader may make. | `403 not_demo` | `demo.reset` |
+| `POST /api/demo/actor` | `{ member_id }` | `200 { member }` and a new cookie for that demo actor. | `404`, `403 not_demo` | `demo.actor` |
+
+`seedDemo` deletes the workspace's rows and reloads them, so running it twice gives the same result. It throws for any workspace whose `kind` is not `demo`.
+
+## Reads (any role)
+
+| Path | Returns |
+|---|---|
+| `GET /api/session` | `{ workspace: { id, kind, name, expires_at, today, today_is_sample }, member: { id, display_name, role, time_zone }, members[], analysis_mode, recorded_label }` |
+| `GET /api/opportunities` | `{ today, opportunities[], sources[] }`. Current notice versions with `version_count`, `reviewed_version`, `decision`. Each source has `last_ok_at`, `last_attempt_at`, `last_error`, plus `state` (`fresh`, `stale` after 7 days, `failed`, `never`) and `age_days`. |
+| `GET /api/opportunities/:id?guidance_version=n` | One opportunity: `current`, `versions[]`, `sections[]` of the requested guidance version, `review`, `conditions[]`, `eligibility`, `fit`, `readiness`, `pursuit`, `match`, `pursue_blocked`, `recorded_available`, `jobs[]`, `decisions[]`. See below. |
+| `GET /api/pursuits/:id/plan` | The planner: `published`, `amendment`, `range`, `lanes[]`, `week_notes`, `plan` (items, load, counts), `sentence`, `task_versions`, `reminders[]`, `time_zone`. |
+| `GET /api/pursuits/:id/materials` | Checklist rows. Owner and due date come from the workback task that produces each material. |
+| `GET /api/org` | `{ profile, evidence[] }` |
+| `GET /api/decisions` | `{ decisions[] }`, each with its immutable `snapshot`. |
+| `GET /api/exports`, `GET /api/exports/:id` | Export list; one export with its `snapshot`. |
+| `GET /api/exports/:id/csv`, `/ics` | The checklist as CSV and the calendar as ICS, rendered from the snapshot. |
+| `GET /api/jobs/:id` | `{ job }` with `status` (`queued`, `running`, `reviewable`, `failed`, `cancelled`), `mode`, `error`, `result`. |
+| `GET /api/audit` | `{ events[] }`, newest first, 50 at most. |
+| `GET /api/usage` | `{ analysis_mode, live_available, jobs[], calls }`. No budget figures. |
+
+### Opportunity view
+
+- `review`: the newest review at or before the current version. `stale` is true when it was made on an earlier version. Carries `run_id`, `model`, `prompt_version`, `mode`, `recorded`, `unknowns[]`, `questions[]` and `match_read` (what the review read about the match basis, with `verified`). `match_read` is a proposal and never sets the pursuit's basis.
+- `conditions[]`: `kind`, `requirement`, `section_no`, `quote`, `span` (offsets into that guidance section, or null), `span_status` (`verified`, `not_found`, `ambiguous`, `empty`), `evidence`, `rationale`, `assessment` (what the model proposed), `verdict` (what code allowed), `downgraded`. An unverified quote always has verdict `unknown`. `met` needs an evidence record that exists.
+- `eligibility`: `{ state: "not_reviewed" | "conflict" | "unresolved" | "clear", conflicts, unknown }`.
+- `fit`: `{ score, note, applied }`. `readiness`: `{ level, note }`. Stored separately; neither feeds `eligibility` or `pursue_blocked`.
+- `match`: `{ status, readings[], difference_cents, counted_cents, pending_cents, excluded_cents, lines[] }`. `status` is `pending_clarification` (two readings) while the pursuit's basis is `unconfirmed`, `determined` (one reading) once a reviewer confirmed it, or `no_match_required`. Each line carries the three 2 CFR 200.306(b) checks and a `state` of `counted`, `pending` or `excluded` with reasons.
+- `pursue_blocked`: null, or `{ code, message }` with code `not_reviewed`, `eligibility_conflict` or `review_stale`.
+
+### Plan view
+
+- `plan.items[]`: `id`, `title`, `hours`, `owner_id`, `fixed`, `offset_days`, `date`, `was` (its date under the baseline deadline, or null), `week`, `was_week`, `status` (`confirmed` or `tentative`), `over`, `flags[]`.
+- `plan.counts`: `{ total, moved, fixed, past, over, after, unowned }`.
+- `amendment`: set when the current notice version is newer than the one the plan took its date from and the dates differ.
+- `reminders[]`: empty unless the plan deadline is confirmed. 7 days and 1 day before, 09:00 in the member's zone, with `at_utc`.
+
+## Mutations (owner or reviewer)
+
+| Method and path | Body | Success | Errors | Audit |
+|---|---|---|---|---|
+| `POST /api/sources/:source/refresh` | none | `200 { source, imported[] }`. `synthetic` runs the importer over the bundled snapshot. | `503 refresh_unavailable` for `grants.gov` (the failed attempt is stored), `404` | `source.refresh`, `source.refresh_failed` |
+| `PATCH /api/pursuits/:id` | `{ version, grant_requested_cents?, match_percent_bp?, match_basis?, match_basis_note?, fit_score?, fit_note?, readiness?, readiness_note? }`. Confirming a basis requires `match_basis_note`. | `200 { opportunity }` | `400`, `404`, `409` | `pursuit.update` |
+| `PUT /api/pursuits/:id/deadline` | `{ version, date, confirmed? }` | `200 { plan }`, fully recomputed. Without `confirmed`, a new date is tentative unless it is the funder's published confirmed date. | `400`, `404`, `409`, `422 out_of_range` | `deadline.move` with the counts |
+| `PUT /api/tasks/:id/owner` | `{ version, member_id \| null }` | `200 { plan }` | `404`, `409`, `422 unknown_member` | `task.assign` |
+| `POST /api/pursuits/:id/decision` | `{ idempotency_key, version, decision: "pursue" \| "pass" \| "undecided", reason? }` | `201 { id, decided_at, reused, opportunity }`. Writes an immutable record. | `422 eligibility_conflict`, `422 not_reviewed`, `422 review_stale` (pursue only), `404`, `409` | `decision.record` |
+| `POST /api/opportunities/:id/versions/:v/review` | `{ idempotency_key }` | `202 { job, reused: false }`, or `200 { job, reused: true }` for the same key or a run already in flight for that version. | `404`, `422 no_recording` | `job.create` |
+| `POST /api/jobs/:id/cancel` | `{}` | `200 { job }` | `404`, `409 already_finished` | `job.cancel` |
+| `POST /api/exports` | `{ idempotency_key, external_id }` | `201 { id, created_at, reused }` | `404` | `export.create` |
+
+## The review job
+
+`worker/analyze.ts` holds the versioned system prompt (`eligibility-v1`), the Zod output schema and `applyReview`. In live mode (`kind = pilot` and `ANTHROPIC_API_KEY` set) the job calls `meteredClaude` in `worker/meter.ts`, the only module that imports the SDK. In recorded mode it reads `fixtures/recorded-extraction.json`. Both paths then go through the same `Extraction.parse`, size check, span verification (`worker/spans.ts`) and verdict rule. A missing key, a refused or truncated response, output that fails the schema, a timeout or a provider error ends the job as `failed` with a short code and stores nothing. The output schema has no money and no date fields.
+
+## Sources and the importer seam
+
+`importOpportunityVersion` in `worker/domain.ts` is the only way an opportunity enters a workspace. It is keyed by `(external_id, version)`: importing the same key again changes nothing, the newest version becomes current, and earlier versions with their guidance and reviews stay readable. Today its only caller reads the bundled synthetic snapshot. No request to Grants.gov or Simpler Grants is made anywhere in this build; `grants.gov` exists as a source row so the failed-refresh state can be seen.
+
+## Operator
+
+`GET /api/admin/ledger` with header `X-Admin-Token`. Returns `404` unless `ADMIN_TOKEN` is set. Shows the budget row (cap 35 USD in nano-USD), ledger totals by status and the 50 most recent runs.
