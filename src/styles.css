@@ -203,7 +203,7 @@ button.chip:hover{background:var(--wash)}
 .three select{min-height:36px}
 .three s{color:var(--quiet)}
 .decide{margin-top:14px}
-.decide legend{font-weight:600}
+.decide legend{font-weight:600;padding:0}
 .decide label{display:inline-flex;align-items:center;gap:6px;min-height:44px;margin-right:16px}
 .decide .btn{display:block;margin:4px 0 6px}
 .opp-msg{margin-top:8px;font-weight:500}
@@ -310,7 +310,7 @@ mark{background:var(--wash);color:var(--ink);border-bottom:2px solid var(--ink);
   .dl-row .btn{flex:1;min-width:0;padding:4px 2px}
   .sum{margin-top:2px;gap:0 12px;font-size:13px;line-height:20px}
   .sum b{font:600 13px/20px var(--sans)}
-  .legend{width:100%}
+  .legend,.sample .illus b{display:none}
   .agenda .chip{grid-template-columns:84px 1fr;gap:10px}
   .desk{display:block;margin-top:28px}
   .elig{display:block}
