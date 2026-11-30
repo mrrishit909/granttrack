@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { parseIcs } from "../worker/rules";
@@ -343,7 +344,7 @@ test("phone: agenda by default, compact deadline bar in thumb reach, bottom shee
   await expect(page.getByRole("region", { name: "Ten-week calendar" })).toBeVisible();
   for (const [w, h] of [[390, 844], [360, 740]] as const) {
     await page.setViewportSize({ width: w, height: h });
-    for (const p of ["/", "/season", "/notices", "/checklist", "/records", "/organization", "/pricing"]) {
+    for (const p of ["/", "/season", "/notices", "/checklist", "/records", "/organization", "/pricing", "/walkthrough"]) {
       await page.goto(p);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${p} at ${w}`).toBeLessThanOrEqual(0);
@@ -443,6 +444,9 @@ test("axe finds no WCAG A or AA violations on the main screens", async ({ page }
   await scan("printable checklist");
   await page.goto("/pricing");
   await scan("pricing");
+  await page.goto("/walkthrough");
+  await page.getByRole("button", { name: "7 days earlier" }).click();
+  await scan("walkthrough");
   await page.goto("/records");
   await expect(page.locator("main [aria-busy]")).toHaveCount(0);
   await scan("records, empty");
@@ -601,4 +605,137 @@ test("pricing: labeled as a hypothesis, and the pilot form needs consent and sto
   expect((await page.request.get("/season")).headers()["x-robots-tag"]).toBe("noindex, nofollow");
   expect(await (await page.request.get("/robots.txt")).text()).toContain("Disallow: /season");
   expect(await page.locator('meta[property="og:title"]').getAttribute("content")).toContain("GrantTrack");
+});
+
+test("add and delete: a task, a checklist item and a match source, each confirmed before it is removed", async ({ page }) => {
+  await start(page);
+  // Task: add it, find it in the plan, delete it from its sheet.
+  const add = page.locator('[data-add="task"]');
+  await add.locator("summary").click();
+  await add.getByRole("button", { name: "Add task" }).click();
+  await expect(add.getByRole("alert")).toHaveText("Give the task a name.");
+  await add.getByLabel("Task").fill("Call the program officer about the webinar");
+  await add.getByLabel("Days before the deadline").fill("20");
+  await add.getByLabel("Owner").selectOption({ label: "Ngozi Okafor-Bell" });
+  await add.getByRole("button", { name: "Add task" }).click();
+  await expect(page.locator("[data-status]")).toContainText("Task added. 34 tasks in the plan.");
+  const chip = page.getByRole("button", { name: /Call the program officer about the webinar/ });
+  await expect(chip).toContainText("Sat 2 Jan");
+  await chip.click();
+  const dlg = page.getByRole("dialog");
+  await dlg.getByRole("button", { name: "Delete task" }).click();
+  await expect(dlg.getByRole("group", { name: "Delete task?" })).toBeVisible();
+  await dlg.getByRole("button", { name: "Keep" }).click();
+  await expect(chip).toHaveCount(1);
+  await dlg.getByRole("button", { name: "Delete task" }).click();
+  await dlg.getByRole("button", { name: "Yes, delete" }).click();
+  await expect(dlg).toBeHidden();
+  await expect(page.locator("[data-status]")).toContainText("Task deleted. 33 tasks in the plan. Logged.");
+  await expect(chip).toHaveCount(0);
+  // A task that produces a checklist item is refused, and says why.
+  await page.getByRole("button", { name: /Board roster with affiliations/ }).click();
+  await dlg.getByRole("button", { name: "Delete task" }).click();
+  await dlg.getByRole("button", { name: "Yes, delete" }).click();
+  await expect(dlg.locator(".dlg-msg")).toHaveText("A checklist item is produced by this task. Delete that item, or keep the task.");
+  await dlg.getByRole("button", { name: "Close" }).click();
+
+  // Match source: new lines wait for their checks; deleting restores the totals.
+  const line = match(page).locator('[data-add="line"]');
+  await line.locator("summary").click();
+  await line.getByLabel("Source").fill("Spring appeal, cash");
+  await line.getByLabel("Amount (USD)").fill("2500");
+  await line.getByRole("button", { name: "Add source" }).click();
+  await expect(match(page)).toContainText("Counted $9,000. Awaiting confirmation $14,500. Excluded $5,000.");
+  const added = match(page).locator(".lines li", { hasText: "Spring appeal, cash" });
+  await expect(added.locator(".verdict")).toHaveText("Awaiting confirmation");
+  await added.locator("summary").click();
+  await added.getByRole("button", { name: "Delete line" }).click();
+  await added.getByRole("button", { name: "Yes, delete" }).click();
+  await expect(match(page)).toContainText("Counted $9,000. Awaiting confirmation $12,000. Excluded $5,000.");
+  await expect(match(page).locator(".lines li")).toHaveCount(4);
+
+  // Checklist item: add it against a task, then delete it.
+  await page.getByRole("link", { name: "Checklist", exact: true }).click();
+  const item = page.locator('[data-add="material"]');
+  await item.locator("summary").click();
+  await item.getByLabel("Item", { exact: true }).fill("Fiscal year budget summary");
+  await item.getByRole("button", { name: "Add item" }).click();
+  await expect(item.getByRole("alert")).toContainText("Choose the workback task that produces it.");
+  await item.getByLabel("Produced by task").selectOption({ label: "Fri 18 Dec: Draft program budget, Saturday Print Studio expansion" });
+  await item.getByRole("button", { name: "Add item" }).click();
+  await expect(page.locator("[data-msg]")).toHaveText("Fiscal year budget summary: added to the checklist.");
+  await expect(page.locator("tbody tr")).toHaveCount(11);
+  const row = page.locator("tbody tr", { hasText: "Fiscal year budget summary" });
+  await expect(row).toContainText("Fri 18 Dec 2026");
+  await expect(row.getByLabel(/Owner for/)).toHaveValue("M");
+  await row.locator("summary").click();
+  await row.getByRole("button", { name: "Delete item" }).click();
+  await row.getByRole("button", { name: "Yes, delete" }).click();
+  await expect(page.locator("[data-msg]")).toHaveText("Fiscal year budget summary: deleted from the checklist. Logged.");
+  await expect(page.locator("tbody tr")).toHaveCount(10);
+  await page.getByRole("link", { name: "Records", exact: true }).click();
+  for (const t of ["added task", "deleted task", "added match line", "deleted match line", "added checklist item", "deleted checklist item"]) await expect(page.locator(".log").first()).toContainText(t);
+});
+
+test("layout: notices is two panes from 1024 and one column on a phone; status words stay on one line in narrow week columns", async ({ page }) => {
+  await start(page, "/notices");
+  for (const [w, twoPane] of [[1440, true], [1024, true], [768, false], [390, false]] as const) {
+    await page.setViewportSize({ width: w, height: 900 });
+    const feed = (await page.locator("#feed-h").boundingBox())!, guide = (await page.locator("#g-h").boundingBox())!;
+    if (twoPane) { expect(guide.x, `guidance beside the feed at ${w}`).toBeGreaterThan(feed.x + 280); expect(Math.abs(guide.y - (await page.locator("#src-h").boundingBox())!.y)).toBeLessThan(40); }
+    else { expect(Math.round(guide.x)).toBe(Math.round(feed.x)); expect(guide.y).toBeGreaterThan(feed.y); }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  }
+  // Selecting a notice in the left pane changes the right pane and keeps the list in place.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator('[data-feed="TCAT-NSG-2027"]').getByRole("link", { name: /Read the guidance/ }).click();
+  await expect(page.locator(".guidance h3")).toHaveText("Neighborhood Studios Grant");
+  await expect(page.locator(".pane-detail .review")).toContainText("No eligibility review yet.");
+  // "Confirmed" and "Tentative" never break across lines inside a chip.
+  await page.goto("/season");
+  for (const w of [1440, 1024, 768]) {
+    await page.setViewportSize({ width: w, height: 1024 });
+    await page.getByRole("button", { name: "Calendar" }).click();
+    const heights = await page.locator(".cal .chip .status").evaluateAll((els) => els.map((e) => e.getClientRects().length));
+    expect(heights.length).toBe(33);
+    expect(heights.every((n) => n === 1), `status words on one line at ${w}`).toBe(true);
+    const clipped = await page.locator(".cal .chip").evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).length);
+    expect(clipped, `no chip overflows its column at ${w}`).toBe(0);
+  }
+});
+
+test("walkthrough: runs with no session and no API call, and the standalone file gives the same answers offline", async ({ page }) => {
+  const calls: string[] = [];
+  page.on("request", (r) => { if (new URL(r.url()).pathname.startsWith("/api/") && !r.url().endsWith("/api/session")) calls.push(r.url()); });
+  await page.goto("/walkthrough");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("What moves when the funder moves the deadline");
+  const sentence = page.locator("[data-sentence]");
+  await expect(sentence).toHaveText("Deadline Fri 22 Jan 2027, Confirmed. No tasks moved. 0 tasks in the past, 3 in an over-capacity week.");
+  await page.getByRole("button", { name: "7 days earlier" }).focus();
+  await page.keyboard.press("Enter");                                   // keyboard operable
+  const moved = "Deadline moved 7 days earlier to Fri 15 Jan 2027, Tentative until confirmed. 29 tasks moved, 4 fixed dates stayed. 5 tasks in the past, 8 in an over-capacity week.";
+  await expect(sentence).toHaveText(moved);
+  await expect(page.locator(".walk-dl .dl-now")).toHaveCSS("border-top-style", "dashed");
+  await expect(page.locator(".walk-agenda .moved").first()).toHaveText("Moved 7 days earlier, from Wed 9 Dec");
+  await expect(page.locator(".walk-readings .reading")).toHaveCount(2);
+  await expect(page.locator("[data-match]")).toContainText("Pending clarification. The readings differ by $4,000.");
+  await page.getByRole("radio", { name: "20% of total project cost" }).check();
+  await expect(page.locator(".walk-readings .reading")).toHaveText("20% of total project costTotal project cost$100,000Match you must raise$20,000");
+  expect(calls).toEqual([]);
+
+  // The standalone file: opened from disk, no request leaves the page, same sentence and same sums.
+  const requests: string[] = [];
+  page.on("request", (r) => requests.push(r.url()));
+  const file = pathToFileURL("walkthrough/standalone.html").href;
+  await page.goto(file);
+  await page.getByRole("button", { name: "7 days earlier" }).click();
+  await expect(page.locator("#sentence")).toHaveText(moved);
+  await expect(page.locator("#agenda .chip")).toHaveCount(33);
+  await expect(page.locator("#readings .reading")).toHaveCount(2);
+  await page.getByRole("radio", { name: "20% of total project cost" }).check();
+  await expect(page.locator("#readings")).toContainText("Total project cost$100,000");
+  await expect(page.locator("#readings")).toContainText("Match you must raise$20,000");
+  await page.getByRole("radio", { name: "20% of the grant amount" }).check();
+  await expect(page.locator("#readings")).toContainText("Match you must raise$16,000");
+  expect(requests.filter((u) => u !== file)).toEqual([]);
 });

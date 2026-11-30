@@ -324,6 +324,29 @@ dialog{max-height:calc(100dvh - 24px);overflow:auto}
 .site-foot a{display:inline-flex;align-items:center;min-height:44px;font-weight:600}
 .foot{padding:24px 0 24px}
 
+.adder{margin-top:16px;font-size:14px}
+.adder summary{cursor:pointer;color:var(--indigo);font-weight:600;text-decoration:underline;text-underline-offset:3px;padding:6px 0;width:fit-content}
+.adder-form{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:end;margin-top:6px}
+.adder-form label{display:grid;gap:2px;font-weight:500}
+.adder-form label:first-child{flex:1 1 260px}.adder-form label:first-child input{width:100%}
+.adder-form input[type=number]{width:96px}
+.btn.del{border-color:var(--brick);color:var(--brick)}.btn.del:hover{background:var(--brick);color:var(--white)}
+.btn.del:disabled{border-color:var(--quiet);color:var(--quiet)}
+.confirm{display:inline-flex;flex-wrap:wrap;gap:8px;align-items:center;font-weight:500}
+.dlg-acts{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+.foot-links{display:flex;flex-wrap:wrap;gap:0 24px}
+@media (min-width:1024px){
+  /* Notices: the feed stays beside the notice being read. */
+  .panes{display:grid;grid-template-columns:minmax(300px,380px) minmax(0,1fr);gap:0 40px;align-items:start}
+  .pane-list{position:sticky;top:0;max-height:100vh;overflow:auto;padding-right:4px}
+  .pane-list .feed{grid-template-columns:1fr;gap:12px}
+  .pane-list .sources li{grid-template-columns:1fr auto}.pane-list .sources li>.small{grid-column:1/-1;grid-row:2}.pane-list .sources li>[role=status]{grid-column:1/-1}
+  .pane-detail .sections{max-width:68ch}
+}
+.walk-dl{max-width:860px;margin-top:12px}
+.walk-agenda{max-height:520px;overflow:auto;margin-top:12px;padding:0 12px 12px;border:1px solid var(--line);border-radius:3px;background:var(--white)}
+.walk-readings{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0 24px;max-width:760px}
+.walk section>p{max-width:68ch;margin-top:8px}
 .chip .status{white-space:nowrap}
 @media (max-width:1279px){
   /* Narrower week columns: tighter chips so the status word stays on one line. */
@@ -359,7 +382,10 @@ dialog{max-height:calc(100dvh - 24px);overflow:auto}
   .assess section+section{padding-left:0;border-left:0;border-top:1px solid var(--line)}
   .task-form{grid-template-columns:1fr;gap:2px}
   .top nav a:first-child{display:none}   /* the name above is the way home; five links fit one row */
-  .line-edit summary,.rename summary{padding:12px 0}
+  .line-edit summary,.rename summary,.adder summary{padding:12px 0}
+  .dl.walk-dl{position:static;border-width:2px;border-radius:3px;box-shadow:none;padding:10px 12px}
+  .walk-dl .dl-row{flex-wrap:wrap}.walk-dl .dl-row .btn{flex:1 1 40%}
+  .adder-form label{flex:1 1 100%}.adder-form input,.adder-form select{width:100%!important}
   body[data-view=season] .site-foot{display:none}
   .sample select,.sample .btn{min-height:44px}
   .lead{display:block;padding-top:16px}

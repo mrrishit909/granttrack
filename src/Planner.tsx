@@ -21,7 +21,7 @@ function Chip({ i, live, agenda, rank, owner }: { i: PlanItem; live?: Live; agen
       {/* Agenda: the old position is spelled out, not only struck through. */}
       {moved && agenda && <span className="moved">{movedWords(i)}, from {fmtDate(i.was!)}</span>}
       <span className="chip-meta">{agenda && <>{owner ?? "Unassigned"} · </>}<span className="status">{Word[i.status]}</span> <span className="hrs"><span className="dot">· </span>{i.hours} h{i.fixed ? ", fixed date" : ""}</span></span>
-      {(live ? i.flags : i.flags.filter((f) => f === "No owner")).map((f) => <span className="flag" key={f}>{f}</span>)}
+      {(live || agenda ? i.flags : i.flags.filter((f) => f === "No owner")).map((f) => <span className="flag" key={f}>{f}</span>)}
     </span>
   </>;
   if (!live) return <div className={cls} style={style}>{body}</div>;

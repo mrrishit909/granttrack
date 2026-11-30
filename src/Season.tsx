@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import fixture from "../fixtures/synthetic-case.json";
 import { ApiError, Word, addDays, api, dayDiff, fmtDate, fmtStamp, isDateOnly, newKey, pct, usd, useApi, useMedia, type ExportRow, type Feed, type Job, type OpportunityView, type PlanView } from "./api";
-import { Failure, Link, useApp } from "./main";
+import { ConfirmDelete, Failure, Link, useApp } from "./main";
 import { Agenda, CalendarGrid, Outside, movedWords, type Live } from "./Planner";
 
 const A = fixture.ids.riverbend, B = fixture.ids.three_counties;
@@ -72,6 +72,22 @@ export function Season() {
       const r = await api<{ plan: PlanView }>(`/api/tasks/${id}`, "PATCH", { version: p.task_versions[id], ...body });
       plan.set(r.plan);
       setDlgMsg("Task saved. Logged."); say(`Task saved. ${r.plan.sentence}`);
+    } catch (e) { setDlgMsg((e as ApiError).message); throw e; }
+  });
+  const addTask = (body: object, done: () => void) => guarded(async () => {
+    const r = await api<{ plan: PlanView }>(`/api/pursuits/${A}/tasks`, "POST", body);
+    plan.set(r.plan); done();
+    const m = `Task added. ${r.plan.plan.counts.total} tasks in the plan.`;
+    setNote(m); setQuiet(false); say(m);
+  });
+  const removeTask = (id: string) => guarded(async () => {
+    try {
+      const r = await api<{ plan: PlanView }>(`/api/tasks/${id}?version=${p.task_versions[id]}`, "DELETE");
+      setOpen(null); setDlgMsg("");
+      plan.set(r.plan);
+      const m = `Task deleted. ${r.plan.plan.counts.total} tasks in the plan. Logged.`;
+      setNote(m); setQuiet(false); say(m);
+      requestAnimationFrame(() => document.querySelector<HTMLElement>("main h1")?.focus());   // the chip is gone, so focus goes to the page heading
     } catch (e) { setDlgMsg((e as ApiError).message); throw e; }
   });
   const closeTask = () => {
@@ -149,7 +165,8 @@ export function Season() {
           : pl.confirmed ? "No reminders left before this deadline." : "No reminders while the deadline is tentative. Reminders are set only from a confirmed date."}
       </p>
 
-      <TaskDialog p={p} id={open} msg={dlgMsg} off={off} why={readOnlyWhy} onClose={closeTask} onAssign={(m) => void assign(open!, m)} onSave={(body) => void edit(open!, body)} />
+      <TaskDialog p={p} id={open} msg={dlgMsg} off={off} why={readOnlyWhy} onClose={closeTask} onAssign={(m) => void assign(open!, m)} onSave={(body) => void edit(open!, body)} onDelete={() => void removeTask(open!)} />
+      <AddTask p={p} off={off} add={(body, done) => void addTask(body, done)} />
 
       <div className="desk">
         <div className="elig">
@@ -221,7 +238,7 @@ function TaskForm({ i, off, onSave }: { i: TaskItem; off: boolean; onSave: (body
   );
 }
 
-function TaskDialog({ p, id, msg, off, why, onClose, onAssign, onSave }: { p: PlanView; id: string | null; msg: string; off: boolean; why: string | null; onClose: () => void; onAssign: (member: string | null) => void; onSave: (body: object) => void }) {
+function TaskDialog({ p, id, msg, off, why, onClose, onAssign, onSave, onDelete }: { p: PlanView; id: string | null; msg: string; off: boolean; why: string | null; onClose: () => void; onAssign: (member: string | null) => void; onSave: (body: object) => void; onDelete: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { const d = ref.current!; if (id && !d.open) d.showModal(); if (!id && d.open) d.close(); }, [id]);
   const i = p.plan.items.find((x) => x.id === id);
@@ -243,9 +260,34 @@ function TaskDialog({ p, id, msg, off, why, onClose, onAssign, onSave }: { p: Pl
         <TaskForm key={`${i.id}-${p.task_versions[i.id]}`} i={i} off={off} onSave={onSave} />
         {off && <p className="small why">{why}</p>}
         <p className="small dlg-msg" role="status">{msg}</p>
-        <button type="button" className="btn" onClick={() => ref.current?.close()}>Close</button>
+        <p className="dlg-acts"><button type="button" className="btn" onClick={() => ref.current?.close()}>Close</button> <ConfirmDelete key={i.id} what="task" off={off} onDelete={onDelete} /></p>
       </>}
     </dialog>
+  );
+}
+
+function AddTask({ p, off, add }: { p: PlanView; off: boolean; add: (body: object, done: () => void) => void }) {
+  const [title, setTitle] = useState(""), [hours, setHours] = useState("1"), [owner, setOwner] = useState(""), [offset, setOffset] = useState("7");
+  const [bad, setBad] = useState("");
+  const submit = () => {
+    const h = Number(hours), o = Number(offset);
+    if (title.trim().length < 2) return setBad("Give the task a name.");
+    if (!Number.isInteger(h) || h < 1 || h > 80 || offset === "" || !Number.isInteger(o) || o < -60 || o > 365) return setBad("Hours is 1 to 80. Days before the deadline is a whole number.");
+    setBad("");
+    add({ title: title.trim(), hours: h, owner_id: owner || null, schedule: { kind: "offset", offset_days: o } }, () => setTitle(""));
+  };
+  return (
+    <details className="adder" data-add="task">
+      <summary>Add a task</summary>
+      <div className="adder-form">
+        <label>Task <input type="text" maxLength={200} value={title} disabled={off} onChange={(e) => setTitle(e.target.value)} /></label>
+        <label>Hours <input type="number" min={1} max={80} inputMode="numeric" value={hours} disabled={off} onChange={(e) => setHours(e.target.value)} /></label>
+        <label>Days before the deadline <input type="number" min={-60} max={365} inputMode="numeric" value={offset} disabled={off} onChange={(e) => setOffset(e.target.value)} /></label>
+        <label>Owner <select value={owner} disabled={off} onChange={(e) => setOwner(e.target.value)}><option value="">No owner</option>{p.lanes.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
+        <button type="button" className="btn" disabled={off} onClick={submit}>Add task</button>
+      </div>
+      {bad && <p className="flag" role="alert">{bad}</p>}
+    </details>
   );
 }
 
@@ -420,10 +462,11 @@ function MatchPanel({ v, set, after }: { v: Opp; set: (d: Opp) => void; after: (
     void patch(confirming ? { match_basis: basis, match_basis_note: note.trim() } : { match_basis: basis },
       confirming ? `Basis confirmed: ${pct(pu.match_percent_bp)} of ${BASIS[basis]}.` : "Basis set back to not confirmed. Both readings are shown.");
   };
-  const patchLine = async (id: string, version: number, body: object, done: string) => {
-    try { const r = await api<{ opportunity: Opp }>(`/api/match-lines/${id}`, "PATCH", { version, ...body }); set({ ...r.opportunity, analysis_mode: v.analysis_mode }); setMsg(done); setBad(""); say(done); }
+  const lineCall = async (path: string, method: string, body: object | undefined, done: string) => {
+    try { const r = await api<{ opportunity: Opp }>(path, method, body); set({ ...r.opportunity, analysis_mode: v.analysis_mode }); setMsg(done); setBad(""); say(done); }
     catch (e) { setBad((e as ApiError).message); say((e as ApiError).message); }
   };
+  const patchLine = (id: string, version: number, body: object, done: string) => lineCall(`/api/match-lines/${id}`, "PATCH", { version, ...body }, done);
   const pending = m.status === "pending_clarification";
   return (
     <form className="match" onSubmit={(e) => e.preventDefault()} data-match={m.status}>
@@ -469,10 +512,11 @@ function MatchPanel({ v, set, after }: { v: Opp; set: (d: Opp) => void; after: (
             <span className="line-top"><span>{l.label}</span><b>{usd(l.amount_cents)}</b></span>
             <span className={`verdict ${l.state === "counted" ? "v-met" : l.state === "excluded" ? "v-not" : "v-unknown"}`}>{LINE[l.state]}</span>{" "}
             <span className="quiet">{l.reasons.join(". ")}{l.reasons.length ? ". " : ""}{(l as LineRow).note}</span>
-            <LineEditor key={(l as LineRow).version} l={l as LineRow} off={!canEdit} save={(body, done) => void patchLine(l.id, (l as LineRow).version, body, done)} />
+            <LineEditor key={(l as LineRow).version} l={l as LineRow} off={!canEdit} save={(body, done) => void patchLine(l.id, (l as LineRow).version, body, done)} remove={() => void lineCall(`/api/match-lines/${l.id}?version=${(l as LineRow).version}`, "DELETE", undefined, `${l.label}: deleted. Logged.`)} />
           </li>))}
       </ul>
       <p className="small">Counted {usd(m.counted_cents)}. Awaiting confirmation {usd(m.pending_cents)}. Excluded {usd(m.excluded_cents)}.</p>
+      <AddLine off={!canEdit} add={(body, done) => void lineCall(`/api/pursuits/${v.id}/match-lines`, "POST", body, "Match source added. It is not counted until its three checks are confirmed.").then(done)} />
     </form>
   );
 }
@@ -482,7 +526,28 @@ const TRI = [["", "Not confirmed yet"], ["yes", "Yes"], ["no", "No"]] as const;
 const toTri = (v: boolean | null) => (v == null ? "" : v ? "yes" : "no"), fromTri = (s: string) => (s === "" ? null : s === "yes");
 const CHECKS = [["verifiable", "Verifiable from our records"], ["not_other_federal", "Not counted on another federal award"], ["non_federal_source", "Not paid from federal funds"]] as const;
 
-function LineEditor({ l, off, save }: { l: LineRow; off: boolean; save: (body: object, done: string) => void }) {
+function AddLine({ off, add }: { off: boolean; add: (body: object, done: () => void) => void }) {
+  const [label, setLabel] = useState(""), [amount, setAmount] = useState(""), [kind, setKind] = useState("cash");
+  const [bad, setBad] = useState("");
+  const submit = () => {
+    const cents = Math.round(Number(amount) * 100);
+    if (label.trim().length < 2 || amount === "" || !(cents >= 0)) return setBad("Name the source and enter an amount of 0 or more.");
+    setBad("");
+    add({ label: label.trim(), amount_cents: cents, source_kind: kind }, () => { setLabel(""); setAmount(""); });
+  };
+  return (
+    <details className="adder" data-add="line">
+      <summary>Add a match source</summary>
+      <label htmlFor="nl-label">Source</label><input id="nl-label" type="text" maxLength={200} value={label} disabled={off} onChange={(e) => setLabel(e.target.value)} />
+      <label htmlFor="nl-amount">Amount (USD)</label><input id="nl-amount" type="number" min={0} step={100} inputMode="numeric" value={amount} disabled={off} onChange={(e) => setAmount(e.target.value)} />
+      <label htmlFor="nl-kind">Kind</label><select id="nl-kind" value={kind} disabled={off} onChange={(e) => setKind(e.target.value)}><option value="cash">Cash</option><option value="in_kind">In-kind</option></select>
+      {bad && <p className="flag" role="alert">{bad}</p>}
+      <button type="button" className="btn" disabled={off} onClick={submit}>Add source</button>
+    </details>
+  );
+}
+
+function LineEditor({ l, off, save, remove }: { l: LineRow; off: boolean; save: (body: object, done: string) => void; remove: () => void }) {
   const [amount, setAmount] = useState(String(l.amount_cents / 100));
   const [checks, setChecks] = useState({ verifiable: toTri(l.verifiable), not_other_federal: toTri(l.not_other_federal), non_federal_source: toTri(l.non_federal_source) });
   const [bad, setBad] = useState("");
@@ -504,6 +569,7 @@ function LineEditor({ l, off, save }: { l: LineRow; off: boolean; save: (body: o
         </span>))}
       {bad && <p className="flag" role="alert">{bad}</p>}
       <button type="button" className="btn" disabled={off} onClick={submit}>Save line</button>
+      <ConfirmDelete what="line" off={off} onDelete={remove} />
     </details>
   );
 }

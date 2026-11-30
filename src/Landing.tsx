@@ -30,6 +30,7 @@ export function Landing() {
           <h1 id="l-h" tabIndex={-1}>One funding window, set into the ten weeks your two people actually have.</h1>
           <p>Below is the Riverbend deadline worked back through {fixture.workspace.name}'s season: who carries what, which weeks are full, and what still has no owner.</p>
           <Link className="go" to="/season">Move the deadline and see what shifts</Link>
+          <p className="small"><Link to="/walkthrough">Or take the two-minute walkthrough, no sample to start</Link></p>
         </div>
       </div>
       <div className="land-cal cal-wrap compact" role="region" aria-label="Sample ten-week calendar" tabIndex={0}>

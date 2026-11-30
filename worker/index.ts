@@ -18,8 +18,8 @@ const COOKIE = "gt_session";
 const DEMO_TTL_MS = 24 * 3600 * 1000;
 const MAX_DEMO_WORKSPACES = 400;   // refuse new demos beyond this until old ones expire
 const MAX_BODY = 16 * 1024;
-const APP_ROUTES = /^\/(|pricing|season|notices|checklist|records|organization|checklist\/print\/[A-Za-z0-9_-]{1,64})$/;
-const INDEXABLE = /^\/(|pricing)$/;   // marketing routes only; everything else carries X-Robots-Tag: noindex
+const APP_ROUTES = /^\/(|pricing|walkthrough|season|notices|checklist|records|organization|checklist\/print\/[A-Za-z0-9_-]{1,64})$/;
+const INDEXABLE = /^\/(|pricing|walkthrough)$/;   // marketing routes only; everything else carries X-Robots-Tag: noindex
 const CSP = "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 const HEADERS = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "X-Frame-Options": "DENY" };
 
@@ -358,6 +358,89 @@ app.patch("/api/match-lines/:id", async (c) => {
   if (changed !== 1) return conflict(c, cur.version);
   await audit(s, "match_line.update", id, changes(cur, set));
   return c.json({ opportunity: await opportunityView(s.db, s.ws, cur.external_id) });
+});
+
+/* ---------- add and delete: tasks, checklist items, match lines ---------- */
+
+const MAX_ROWS = 200;   // per saved opportunity, per table
+const Schedule = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("offset"), offset_days: z.number().int().min(-60).max(365) }),
+  z.object({ kind: z.literal("fixed"), fixed_date: DateOnly, fixed_status: z.enum(["confirmed", "tentative"]) })]);
+const full = async (s: Who, table: string, id: string) => ((await s.db.first<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table} WHERE workspace_id = ? AND external_id = ?`, s.ws, id))?.n ?? 0) >= MAX_ROWS;
+const tooMany = (c: C) => fail(c, 422, "limit_reached", `A saved opportunity holds at most ${MAX_ROWS} of these. Delete one first.`);
+const noPursuit = (c: C) => fail(c, 404, "not_found", "No saved opportunity with that ID in this workspace.");
+const isLane = (s: Who, member: string) => s.db.first("SELECT 1 AS x FROM members WHERE workspace_id = ? AND id = ? AND weekly_hours IS NOT NULL", s.ws, member);
+// A delete names the version it saw, like any other change. The removed row goes into the audit log, so nothing vanishes without a trace.
+async function remove(c: C, table: "tasks" | "materials" | "match_lines", action: string) {
+  const s = c.var.s, id = c.req.param("id")!, version = Number(c.req.query("version"));
+  if (!Number.isInteger(version) || version < 1) return { res: fail(c, 400, "bad_request", "Send the version you last read as ?version=.") };
+  const cur = await s.db.first<Record<string, unknown> & { external_id: string; version: number }>(`SELECT * FROM ${table} WHERE workspace_id = ? AND id = ?`, s.ws, id);
+  if (!cur) return { res: fail(c, 404, "not_found", "Nothing with that ID in this workspace.") };
+  if (table === "tasks" && await s.db.first("SELECT 1 AS x FROM materials WHERE workspace_id = ? AND task_id = ?", s.ws, id))
+    return { res: fail(c, 409, "in_use", "A checklist item is produced by this task. Delete that item, or keep the task.") };
+  if (await s.db.run(`DELETE FROM ${table} WHERE workspace_id = ? AND id = ? AND version = ?`, s.ws, id, version) !== 1) return { res: conflict(c, cur.version) };
+  const { workspace_id: _ws, ...row } = cur;
+  await audit(s, action, id, { deleted: row });
+  return { external_id: cur.external_id };
+}
+
+app.post("/api/pursuits/:id/tasks", async (c) => {
+  const s = c.var.s, id = c.req.param("id");
+  if (!canEdit(s)) return denied(c);
+  const b = await body(c, z.object({ title: Text(200), hours: z.number().int().min(1).max(80), owner_id: Id.nullable().default(null), schedule: Schedule }));
+  if (!b.ok) return b.res;
+  if (!(await getPursuit(s.db, s.ws, id))) return noPursuit(c);
+  if (b.data.owner_id && !(await isLane(s, b.data.owner_id))) return fail(c, 422, "unknown_member", "That person does not take planned work in this workspace.");
+  if (await full(s, "tasks", id)) return tooMany(c);
+  const sc = b.data.schedule, tid = newId("T");
+  await s.db.run("INSERT INTO tasks (workspace_id, id, external_id, title, offset_days, fixed_date, fixed_status, hours, owner_id) VALUES (?,?,?,?,?,?,?,?,?)",
+    s.ws, tid, id, b.data.title, sc.kind === "offset" ? sc.offset_days : null, sc.kind === "fixed" ? sc.fixed_date : null, sc.kind === "fixed" ? sc.fixed_status : null, b.data.hours, b.data.owner_id);
+  await audit(s, "task.create", tid, b.data);
+  return c.json({ id: tid, plan: await planView(s.db, s.ws, id, s) }, 201);
+});
+app.delete("/api/tasks/:id", async (c) => {
+  if (!canEdit(c.var.s)) return denied(c);
+  const r = await remove(c, "tasks", "task.delete");
+  return "res" in r ? r.res : c.json({ plan: await planView(c.var.s.db, c.var.s.ws, r.external_id, c.var.s) });
+});
+
+app.post("/api/pursuits/:id/materials", async (c) => {
+  const s = c.var.s, id = c.req.param("id");
+  if (!canEdit(s)) return denied(c);
+  const b = await body(c, z.object({ title: Text(200), kind: Text(40), status: z.enum(["missing", "requested", "drafting", "in_hand"]).default("missing"), task_id: Id }));
+  if (!b.ok) return b.res;
+  if (!(await getPursuit(s.db, s.ws, id))) return noPursuit(c);
+  // Owner and due date come from a workback task, so a checklist item must name one of this opportunity's tasks.
+  if (!(await s.db.first("SELECT 1 AS x FROM tasks WHERE workspace_id = ? AND id = ? AND external_id = ?", s.ws, b.data.task_id, id))) return fail(c, 422, "unknown_task", "Choose the workback task that produces this item.");
+  if (await full(s, "materials", id)) return tooMany(c);
+  const mid = newId("M");
+  await s.db.run("INSERT INTO materials (workspace_id, id, external_id, task_id, kind, title, status) VALUES (?,?,?,?,?,?,?)", s.ws, mid, id, b.data.task_id, b.data.kind, b.data.title, b.data.status);
+  await audit(s, "material.create", mid, b.data);
+  return c.json({ id: mid, materials: await materialsView(s.db, s.ws, id, s) }, 201);
+});
+app.delete("/api/materials/:id", async (c) => {
+  if (!canEdit(c.var.s)) return denied(c);
+  const r = await remove(c, "materials", "material.delete");
+  return "res" in r ? r.res : c.json({ materials: await materialsView(c.var.s.db, c.var.s.ws, r.external_id, c.var.s) });
+});
+
+// A new match source starts with all three checks unconfirmed, so it is never counted until a reviewer says so.
+app.post("/api/pursuits/:id/match-lines", async (c) => {
+  const s = c.var.s, id = c.req.param("id");
+  if (!canEdit(s)) return denied(c);
+  const b = await body(c, z.object({ label: Text(200), amount_cents: z.number().int().min(0).max(100_000_000_000), source_kind: z.enum(["cash", "in_kind"]), note: z.string().trim().max(300).nullable().default(null) }));
+  if (!b.ok) return b.res;
+  if (!(await getPursuit(s.db, s.ws, id))) return noPursuit(c);
+  if (await full(s, "match_lines", id)) return tooMany(c);
+  const lid = newId("ML");
+  await s.db.run("INSERT INTO match_lines (workspace_id, id, external_id, label, amount_cents, source_kind, note) VALUES (?,?,?,?,?,?,?)", s.ws, lid, id, b.data.label, b.data.amount_cents, b.data.source_kind, b.data.note);
+  await audit(s, "match_line.create", lid, b.data);
+  return c.json({ id: lid, opportunity: await opportunityView(s.db, s.ws, id) }, 201);
+});
+app.delete("/api/match-lines/:id", async (c) => {
+  if (!canEdit(c.var.s)) return denied(c);
+  const r = await remove(c, "match_lines", "match_line.delete");
+  return "res" in r ? r.res : c.json({ opportunity: await opportunityView(c.var.s.db, c.var.s.ws, r.external_id) });
 });
 
 const validZone = (tz: string) => { try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return true; } catch { return false; } };

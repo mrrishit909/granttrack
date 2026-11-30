@@ -92,6 +92,9 @@ describe("roles and request limits", () => {
       ["POST", `/api/opportunities/${B}/versions/1/review`, { idempotency_key: key("r") }], ["POST", "/api/exports", { idempotency_key: key("e"), external_id: A }],
       ["POST", "/api/sources/synthetic/refresh", undefined], ["POST", `/api/jobs/${key("r")}/cancel`, {}],
       ["PATCH", "/api/tasks/T-06", { version: 1, hours: 2 }], ["PATCH", "/api/materials/M-02", { version: 1, status: "requested" }], ["PATCH", "/api/match-lines/ML-02", { version: 1, verifiable: true }],
+      ["POST", `/api/pursuits/${A}/tasks`, { title: "New task", hours: 1, schedule: { kind: "offset", offset_days: 3 } }], ["DELETE", "/api/tasks/T-01?version=1", undefined],
+      ["POST", `/api/pursuits/${A}/materials`, { title: "New item", kind: "letter", task_id: "T-01" }], ["DELETE", "/api/materials/M-01?version=1", undefined],
+      ["POST", `/api/pursuits/${A}/match-lines`, { label: "New line", amount_cents: 1, source_kind: "cash" }], ["DELETE", "/api/match-lines/ML-01?version=1", undefined],
       ["PATCH", "/api/org", { version: 1, time_zone: "UTC" }], ["POST", `/api/opportunities/${C}/save`, undefined], ["POST", `/api/opportunities/${C}/dismiss`, undefined]];
     for (const [m, path, b] of tries) {
       const r = await w.call(m, path, s.cookie, b);
@@ -485,6 +488,48 @@ describe("round 2: editing, saved opportunities, organization, pilot interest", 
     expect((await w.call("PATCH", "/api/match-lines/ML-01", s.cookie, { version: 1, verifiable: null })).status).toBe(409);
     expect((await w.call("PATCH", "/api/match-lines/ML-01", s.cookie, { version: 2, amount_cents: 12.5 })).status).toBe(400);
     expect(w.events(s.ws)).toEqual(["demo.start", "material.update", "match_line.update", "match_line.update"]);
+  });
+
+  it("adds and deletes tasks, checklist items and match lines, with version checks, limits and the removed row kept in the audit log", async () => {
+    const w = world(), s = await w.start();
+    // Task: added as an offset, so it follows the deadline; a new person-less task is flagged.
+    const t = await w.call("POST", `/api/pursuits/${A}/tasks`, s.cookie, { title: "Call the program officer", hours: 1, schedule: { kind: "offset", offset_days: 20 } });
+    expect(t.status).toBe(201);
+    const tid = t.json.id as string;
+    expect(t.json.plan.plan.counts).toMatchObject({ total: 34, unowned: 5 });
+    expect(t.json.plan.plan.items.find((i: any) => i.id === tid)).toMatchObject({ date: "2027-01-02", fixed: false, owner_id: null, flags: ["No owner"] });
+    for (const bad of [{ title: "x", hours: 1, schedule: { kind: "offset", offset_days: 1 } }, { title: "Fine title", hours: 1 }, { title: "Fine title", hours: 1, schedule: { kind: "fixed", fixed_date: "2027-01-02T10:00", fixed_status: "confirmed" } }])
+      expect((await w.call("POST", `/api/pursuits/${A}/tasks`, s.cookie, bad)).status).toBe(400);
+    expect((await w.call("POST", `/api/pursuits/${A}/tasks`, s.cookie, { title: "Fine title", hours: 1, owner_id: "R", schedule: { kind: "offset", offset_days: 1 } })).json.error.code).toBe("unknown_member");
+    expect((await w.call("POST", "/api/pursuits/NOPE/tasks", s.cookie, { title: "Fine title", hours: 1, schedule: { kind: "offset", offset_days: 1 } })).status).toBe(404);
+    // Checklist item hung on that task: its due date is the task's date.
+    const m = await w.call("POST", `/api/pursuits/${A}/materials`, s.cookie, { title: "Program officer's written answer", kind: "letter", task_id: tid });
+    expect(m.status).toBe(201);
+    expect(m.json.materials.materials.find((x: any) => x.id === m.json.id)).toMatchObject({ status: "missing", due_date: "2027-01-02", owner: null, version: 1 });
+    expect((await w.call("POST", `/api/pursuits/${A}/materials`, s.cookie, { title: "Orphan", kind: "letter", task_id: "T-99" })).json.error.code).toBe("unknown_task");
+    // The task cannot be deleted while the item depends on it; delete the item, then the task.
+    expect((await w.call("DELETE", `/api/tasks/${tid}?version=1`, s.cookie)).json.error.code).toBe("in_use");
+    expect((await w.call("DELETE", `/api/materials/${m.json.id}?version=7`, s.cookie)).status).toBe(409);
+    expect((await w.call("DELETE", `/api/materials/${m.json.id}`, s.cookie)).status).toBe(400);
+    expect((await w.call("DELETE", `/api/materials/${m.json.id}?version=1`, s.cookie)).json.materials.materials).toHaveLength(10);
+    const gone = await w.call("DELETE", `/api/tasks/${tid}?version=1`, s.cookie);
+    expect(gone.json.plan.plan.counts).toMatchObject({ total: 33, unowned: 4 });
+    expect((await w.call("DELETE", `/api/tasks/${tid}?version=1`, s.cookie)).status).toBe(404);
+    // Match line: new lines are never counted until the checks are confirmed.
+    const l = await w.call("POST", `/api/pursuits/${A}/match-lines`, s.cookie, { label: "Spring appeal, cash", amount_cents: 250_000, source_kind: "cash" });
+    expect(l.json.opportunity.match).toMatchObject({ counted_cents: 900_000, pending_cents: 1_450_000 });
+    expect(l.json.opportunity.match.lines.find((x: any) => x.id === l.json.id)).toMatchObject({ state: "pending", version: 1 });
+    expect((await w.call("DELETE", `/api/match-lines/${l.json.id}?version=1`, s.cookie)).json.opportunity.match.pending_cents).toBe(1_200_000);
+    expect((await w.call("DELETE", "/api/match-lines/ML-01?version=1", s.cookie)).json.opportunity.match).toMatchObject({ counted_cents: 0 });
+    // Limit, another workspace, and the audit trail.
+    w.raw.prepare("INSERT INTO match_lines (workspace_id, id, external_id, label, amount_cents, source_kind) SELECT ?, 'X-' || value, ?, 'x', 1, 'cash' FROM json_each(?)").run(s.ws, A, JSON.stringify(Array.from({ length: 197 }, (_, i) => i)));
+    expect((await w.call("POST", `/api/pursuits/${A}/match-lines`, s.cookie, { label: "One too many", amount_cents: 1, source_kind: "cash" })).json.error.code).toBe("limit_reached");
+    const other = await w.start();
+    expect((await w.call("DELETE", "/api/tasks/T-01?version=1", other.cookie)).status).toBe(200);
+    expect(w.raw.prepare("SELECT COUNT(*) AS n FROM tasks WHERE workspace_id = ? AND id = 'T-01'").get(s.ws)).toEqual({ n: 1 });   // only the caller's own row went
+    expect(w.events(s.ws)).toEqual(["demo.start", "task.create", "material.create", "material.delete", "task.delete", "match_line.create", "match_line.delete", "match_line.delete"]);
+    const del = w.raw.prepare("SELECT detail FROM audit_events WHERE workspace_id = ? AND action = 'match_line.delete' ORDER BY id DESC").get(s.ws) as { detail: string };
+    expect(JSON.parse(del.detail).deleted).toMatchObject({ id: "ML-01", label: "Individual donor pledges, cash", amount_cents: 900_000 });
   });
 
   it("saves, dismisses and restores a feed item; a saved one is reviewed through the same job pipeline", async () => {
