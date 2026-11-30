@@ -8,7 +8,7 @@ Commission and plan: `~/Projects/five-builds-studio/FIVE-BUILDS.md` (section 4) 
 - Only code verifies a quote (`worker/spans.ts`, against stored guidance sections). An unverified quote gets verdict `unknown` and is never highlighted. "Met" needs an evidence record that exists.
 - The model never computes money or dates. The output schema has no such fields. Match arithmetic is integer cents in `matchFor`: percent of total project cost is `grant * p / (1 - p)`, percent of grant is `grant * p`, fractions of a cent round up.
 - An unconfirmed match basis shows both readings and stays `pending_clarification`. Only a reviewer confirms a basis, and must say where the answer came from. A review reading the basis in the guidance is a proposal.
-- A deadline is a calendar date, `YYYY-MM-DD`, in code, API and database (CHECK constraints). It never gains a time. Confirmed versus tentative is a stored field. Reminders derive only from a confirmed deadline, in the member's time zone.
+- A deadline is a calendar date, `YYYY-MM-DD`, in code, API and database (CHECK constraints). It never gains a time. Confirmed versus tentative is a stored field. Reminders derive only from a confirmed deadline, in the workspace time zone (organization profile), and appear in the ICS as VALARM on a confirmed deadline only.
 - Workback tasks are offsets from the deadline. Moving the deadline recomputes every non-fixed task and reports moved, fixed, past and over-capacity counts. Fixed dates never move.
 - ICS: all-day `VALUE=DATE` events, tentative ones `STATUS:TENTATIVE`, alarms only on confirmed events. Tests parse the file back.
 - Decision records and exports are immutable snapshots (insert only, UPDATE triggers refuse). CSV, the printable checklist and the ICS file render from the snapshot.
@@ -17,6 +17,8 @@ Commission and plan: `~/Projects/five-builds-studio/FIVE-BUILDS.md` (section 4) 
 - Guidance, evidence, reviewer text and model output are untrusted. Zod on every body, 16 KB cap, React text rendering only. Never use `dangerouslySetInnerHTML`. No inline style attributes or scripts (CSP).
 - Status is never colour alone: Confirmed is a solid border plus the word, Tentative a dashed border plus the word.
 - Recorded output is labeled "Recorded example, not a live analysis". A missing key, timeout, refusal, truncation or malformed response ends a job as `failed`, never as a result.
+- A live job that times out after 90 s is `failed` with a next action, and its ledger row is marked `unknown` with the reservation held.
+- `pilot_interest` is write-only from the app: no route reads it. Only `/` and `/pricing` are indexable.
 - Budget figures are never returned to a workspace session. Only `GET /api/admin/ledger` with `ADMIN_TOKEN` shows them.
 
 ## Run
@@ -26,7 +28,7 @@ Commission and plan: `~/Projects/five-builds-studio/FIVE-BUILDS.md` (section 4) 
 ## Source policy
 
 - Migrations: add a new numbered file. Never edit an applied one.
-- `worker/meter.ts` is the only module that may import the Anthropic SDK. `meter.ts`, `lib.ts`, `spans.ts`, `core.test.ts` and `migrations/0001_ledger.sql` are copies from bidpilot (first line names the commit); do not edit them here except to re-copy.
+- `worker/meter.ts` is the only module that may import the Anthropic SDK. `meter.ts`, `lib.ts`, `spans.ts`, `core.test.ts` and `migrations/0001_ledger.sql` are copies from bidpilot@2ff7bc9 (first line names the commit); do not edit them here except to re-copy.
 - No ORM, state library, UI kit or CSS framework. Plain CSS with the brief's tokens; the paper is cream.
 - Fixtures are generated: edit `scripts/build-fixture.mjs`, run `npm run fixture`, commit the script and both outputs.
 - The characters U+2014 and U+2015 must not appear anywhere (files, copy, commits).

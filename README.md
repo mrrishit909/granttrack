@@ -23,7 +23,7 @@ Open http://localhost:8791, follow "Move the deadline and see what shifts", and 
 | `npm run migrate:local` | Applies `migrations/` to the local D1 |
 | `npm run seed` | Against a running local server: starts a demo workspace, resets it, checks both seeds match |
 | `npm run fixture` | Regenerates both files in `fixtures/` from `scripts/build-fixture.mjs` |
-| `npm test` | Vitest: ledger, span check, rules, review pipeline, API |
+| `npm test` | Vitest: ledger, span check, rules, review pipeline, job timeout, API |
 | `npm run e2e` | Playwright on Chromium and WebKit against the built app; also writes `evidence/*.png`. Stop `npm run preview` first: it uses the same port. |
 | `npm run typecheck` | `tsc --noEmit` |
 
@@ -46,7 +46,10 @@ Open http://localhost:8791, follow "Move the deadline and see what shifts", and 
 | Role checks, optimistic concurrency, audit log, immutable decision and export snapshots | Real, in `worker/`, stored in D1. |
 | Claude API call | Written, not exercised. `worker/meter.ts` is the only module that calls the SDK. It runs only for a pilot workspace with `ANTHROPIC_API_KEY` set. No call has been made and nothing has been spent. Tests replace `meteredClaude` to check that refusal, truncation, malformed output, a missing key and a provider error all fail the job. |
 | Grants.gov | Not called. The importer seam (`importOpportunityVersion`, keyed by external ID and version) is exercised by the bundled snapshot. The Grants.gov source row shows a failed-refresh state. Endpoint terms and limits were not verifiable on 2026-11-29 (see the coordinator's research log). |
-| Pilot sign-in, uploads, editing tasks, materials, match lines or evidence, saving new opportunities, share links, pricing page, CI, deployment | Not built. |
+| Editing | Tasks (owner, hours, offset or fixed date), checklist items (name, status), match lines (amount and the three checks) and the organization profile, all with version checks and audit. Feed items can be saved, dismissed and restored. Adding or deleting tasks, materials, match lines or evidence records is not built. |
+| Pricing | `/pricing` states a price hypothesis (not on sale) and has a pilot-interest form with consent, stored privately in D1. |
+| CI | `.github/workflows/ci.yml`: typecheck, unit tests, build, Chromium e2e. Fixtures only, no secrets. Not yet run on GitHub: nothing has been pushed. |
+| Pilot sign-in, uploads, share links, deployment | Not built. |
 
 To enable live mode later: create a pilot workspace and sign-in path, set `ANTHROPIC_API_KEY` and `SESSION_SECRET` with `wrangler secret put`, confirm the model IDs and prices in `worker/meter.ts`, and run one smoke call inside the 2 USD smoke budget. The public demo stays recorded either way.
 

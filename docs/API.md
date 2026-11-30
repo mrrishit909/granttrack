@@ -37,7 +37,7 @@ Same-origin JSON under `/api/*`, served by `worker/index.ts`. The UI uses nothin
 | `GET /api/pursuits/:id/plan` | The planner: `published`, `amendment`, `range`, `lanes[]`, `week_notes`, `plan` (items, load, counts), `sentence`, `task_versions`, `reminders[]`, `time_zone`. |
 | `GET /api/pursuits/:id/materials` | Checklist rows. Owner and due date come from the workback task that produces each material. |
 | `GET /api/org` | `{ profile, evidence[] }` |
-| `GET /api/decisions` | `{ decisions[] }`, each with its immutable `snapshot`. |
+| `GET /api/decisions` | `{ decisions[] }`, each with its immutable `snapshot`, plus `current_version` and `stale` (the notice has a newer version than the one decided on), worked out at read time. |
 | `GET /api/exports`, `GET /api/exports/:id` | Export list; one export with its `snapshot`. |
 | `GET /api/exports/:id/csv`, `/ics` | The checklist as CSV and the calendar as ICS, rendered from the snapshot. |
 | `GET /api/jobs/:id` | `{ job }` with `status` (`queued`, `running`, `reviewable`, `failed`, `cancelled`), `mode`, `error`, `result`. |
@@ -58,7 +58,7 @@ Same-origin JSON under `/api/*`, served by `worker/index.ts`. The UI uses nothin
 - `plan.items[]`: `id`, `title`, `hours`, `owner_id`, `fixed`, `offset_days`, `date`, `was` (its date under the baseline deadline, or null), `week`, `was_week`, `status` (`confirmed` or `tentative`), `over`, `flags[]`.
 - `plan.counts`: `{ total, moved, fixed, past, over, after, unowned }`.
 - `amendment`: set when the current notice version is newer than the one the plan took its date from and the dates differ.
-- `reminders[]`: empty unless the plan deadline is confirmed. 7 days and 1 day before, 09:00 in the member's zone, with `at_utc`.
+- `reminders[]`: empty unless the plan deadline is confirmed. 7 days and 1 day before, 09:00 in the workspace time zone (`org_profile.time_zone`), with `at_utc`. The ICS export carries the same two reminders as `VALARM` on a confirmed deadline event only.
 
 ## Mutations (owner or reviewer)
 
@@ -69,17 +69,31 @@ Same-origin JSON under `/api/*`, served by `worker/index.ts`. The UI uses nothin
 | `PUT /api/pursuits/:id/deadline` | `{ version, date, confirmed? }` | `200 { plan }`, fully recomputed. Without `confirmed`, a new date is tentative unless it is the funder's published confirmed date. | `400`, `404`, `409`, `422 out_of_range` | `deadline.move` with the counts |
 | `PUT /api/tasks/:id/owner` | `{ version, member_id \| null }` | `200 { plan }` | `404`, `409`, `422 unknown_member` | `task.assign` |
 | `POST /api/pursuits/:id/decision` | `{ idempotency_key, version, decision: "pursue" \| "pass" \| "undecided", reason? }` | `201 { id, decided_at, reused, opportunity }`. Writes an immutable record. | `422 eligibility_conflict`, `422 not_reviewed`, `422 review_stale` (pursue only), `404`, `409` | `decision.record` |
-| `POST /api/opportunities/:id/versions/:v/review` | `{ idempotency_key }` | `202 { job, reused: false }`, or `200 { job, reused: true }` for the same key or a run already in flight for that version. | `404`, `422 no_recording` | `job.create` |
+| `POST /api/opportunities/:id/versions/:v/review` | `{ idempotency_key }` | `202 { job, reused: false }`, or `200 { job, reused: true }` for the same key or a run already in flight for that version. The opportunity must be saved. | `404`, `422 not_saved`, `422 no_recording` | `job.create` |
 | `POST /api/jobs/:id/cancel` | `{}` | `200 { job }` | `404`, `409 already_finished` | `job.cancel` |
 | `POST /api/exports` | `{ idempotency_key, external_id }` | `201 { id, created_at, reused }` | `404` | `export.create` |
+| `PATCH /api/tasks/:id` | `{ version, title?, hours?, owner_id?, schedule? }` where `schedule` is `{ kind: "offset", offset_days }` or `{ kind: "fixed", fixed_date, fixed_status }` | `200 { plan }` | `400`, `404`, `409`, `422 unknown_member` | `task.update` |
+| `PATCH /api/materials/:id` | `{ version, title?, kind?, status? }` | `200 { materials }` | `400`, `404`, `409` | `material.update` |
+| `PATCH /api/match-lines/:id` | `{ version, label?, amount_cents?, note?, verifiable?, not_other_federal?, non_federal_source? }` (each check `true`, `false` or `null`) | `200 { opportunity }` | `400`, `404`, `409` | `match_line.update` |
+| `PATCH /api/org` | `{ version, legal_name?, entity_type?, principal_office?, service_area?, ages_served?, staff?, summary?, time_zone? }`. `time_zone` must be an IANA zone; reminders are derived in it. | `200 { profile }` | `400`, `404`, `409` | `org.update` |
+| `POST /api/opportunities/:id/save` | none | `200` feed. Creates the pursuit from the notice's figures. Saving twice is harmless. | `404` | `opportunity.save` |
+| `POST /api/opportunities/:id/dismiss`, `/restore` | none | `200` feed | `404`, `409 already_saved` | `opportunity.dismiss`, `opportunity.restore` |
 
 ## The review job
 
-`worker/analyze.ts` holds the versioned system prompt (`eligibility-v1`), the Zod output schema and `applyReview`. In live mode (`kind = pilot` and `ANTHROPIC_API_KEY` set) the job calls `meteredClaude` in `worker/meter.ts`, the only module that imports the SDK. In recorded mode it reads `fixtures/recorded-extraction.json`. Both paths then go through the same `Extraction.parse`, size check, span verification (`worker/spans.ts`) and verdict rule. A missing key, a refused or truncated response, output that fails the schema, a timeout or a provider error ends the job as `failed` with a short code and stores nothing. The output schema has no money and no date fields.
+`worker/analyze.ts` holds the versioned system prompt (`eligibility-v1`), the Zod output schema and `applyReview`. In live mode (`kind = pilot` and `ANTHROPIC_API_KEY` set) the job calls `meteredClaude` in `worker/meter.ts`, the only module that imports the SDK. In recorded mode it reads `fixtures/recorded-extraction.json`. Both paths then go through the same `Extraction.parse`, size check, span verification (`worker/spans.ts`) and verdict rule. A missing key, a refused or truncated response, output that fails the schema, a timeout or a provider error ends the job as `failed` with a short code and stores nothing. A failed job carries `next_action`, a plain sentence saying what the person can do. When the job gives up after 90 seconds, the ledger row for that run is marked `unknown` and its reservation stays held until an operator reconciles it. The output schema has no money and no date fields.
 
 ## Sources and the importer seam
 
 `importOpportunityVersion` in `worker/domain.ts` is the only way an opportunity enters a workspace. It is keyed by `(external_id, version)`: importing the same key again changes nothing, the newest version becomes current, and earlier versions with their guidance and reviews stay readable. Today its only caller reads the bundled synthetic snapshot. No request to Grants.gov or Simpler Grants is made anywhere in this build; `grants.gov` exists as a source row so the failed-refresh state can be seen.
+
+## Pilot interest (public)
+
+`POST /api/pilot-interest` with `{ email, organisation, note?, consent: true }`. `201 { received: true }`, or `200` when the same address was already stored in the last 24 hours (no second row). `400` without consent or with a bad email, `429 try_later` after 200 entries in 24 hours. Stored in `pilot_interest`. No route reads that table.
+
+## Indexing
+
+Only `/` and `/pricing` may be indexed. Every other app route, the 404 shell and every `/api/*` response carry `X-Robots-Tag: noindex, nofollow`; `robots.txt` says the same.
 
 ## Operator
 
