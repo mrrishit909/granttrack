@@ -6,7 +6,7 @@ import { getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { d1, newId, readSession, sha256Hex, signSession, type Session } from "./lib";
 import { RECORDED_LABEL, buildDecision, buildExport, exportCsv, exportIcs, feedView, getJob, getPursuit, listMembers, materialsView, opportunityView, planView, recordedFor, refreshSource,
-  runJob, seedDemo, todayFor, wipeWorkspace, type DecisionSnapshot, type ExportSnapshot, type Sql } from "./domain";
+  runJob, savePursuit, seedDemo, todayFor, wipeWorkspace, type DecisionSnapshot, type ExportSnapshot, type Sql } from "./domain";
 import { fmtDate, isDateOnly, nextDeadline } from "./rules";
 
 type Env = { ADMIN_TOKEN?: string; DB: D1Database; ASSETS: { fetch(req: Request | URL | string): Promise<Response> }; SESSION_SECRET?: string; ANTHROPIC_API_KEY?: string; CLAUDE_MODEL?: string };
@@ -18,7 +18,8 @@ const COOKIE = "gt_session";
 const DEMO_TTL_MS = 24 * 3600 * 1000;
 const MAX_DEMO_WORKSPACES = 400;   // refuse new demos beyond this until old ones expire
 const MAX_BODY = 16 * 1024;
-const APP_ROUTES = /^\/(|season|notices|checklist|records|checklist\/print\/[A-Za-z0-9_-]{1,64})$/;
+const APP_ROUTES = /^\/(|pricing|season|notices|checklist|records|organization|checklist\/print\/[A-Za-z0-9_-]{1,64})$/;
+const INDEXABLE = /^\/(|pricing)$/;   // marketing routes only; everything else carries X-Robots-Tag: noindex
 const CSP = "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 const HEADERS = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "X-Frame-Options": "DENY" };
 
@@ -58,6 +59,7 @@ app.use("/api/*", async (c, next) => {
   }
   await next();
   c.header("Cache-Control", "no-store");
+  c.header("X-Robots-Tag", "noindex, nofollow");
   for (const [k, v] of Object.entries(HEADERS)) c.header(k, v);
 });
 
@@ -82,6 +84,22 @@ app.post("/api/demo/start", async (c) => {
   return c.json({ workspace_id: ws, member: { id: m.id, display_name: m.display_name, role: m.role }, counts, expires_at: new Date(exp).toISOString() }, 201);
 });
 
+/* ---------- pilot interest: public write, no read route anywhere ---------- */
+
+const PILOT_DAILY_CAP = 200;       // across everyone, per rolling 24 hours
+app.post("/api/pilot-interest", async (c) => {
+  const b = await body(c, z.object({ email: z.string().trim().toLowerCase().max(200).regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, "Enter an email address."), organisation: z.string().trim().min(2).max(200),
+    note: z.string().trim().max(500).optional(), consent: z.literal(true, "Consent is required to store your details.") }));
+  if (!b.ok) return b.res;
+  const db = d1(c.env.DB), since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+  // The same address within a day is acknowledged without a second row, so repeating the form cannot fill the table.
+  if (await db.first("SELECT 1 AS x FROM pilot_interest WHERE email = ? AND at > ?", b.data.email, since)) return c.json({ received: true });
+  const n = await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM pilot_interest WHERE at > ?", since);
+  if ((n?.n ?? 0) >= PILOT_DAILY_CAP) return c.json({ error: { code: "try_later", message: "The pilot list is not taking new entries right now. Please try again tomorrow." } }, 429);
+  await db.run("INSERT INTO pilot_interest (at, email, organisation, note, consent) VALUES (?,?,?,?,1)", now(), b.data.email, b.data.organisation, b.data.note || null);
+  return c.json({ received: true }, 201);
+});
+
 /* ---------- operator only: the product-wide spend ledger ---------- */
 
 // Not part of any workspace and never linked from the app. Disabled (404) unless ADMIN_TOKEN is set as a secret.
@@ -101,13 +119,14 @@ app.get("/api/admin/ledger", async (c) => {
 /* ---------- session gate ---------- */
 
 app.use("/api/*", async (c, next) => {
-  if (c.req.path === "/api/demo/start" || c.req.path.startsWith("/api/admin/")) return next();
+  if (c.req.path === "/api/demo/start" || c.req.path === "/api/pilot-interest" || c.req.path.startsWith("/api/admin/")) return next();
   const s = await readSession(c.env.SESSION_SECRET!, getCookie(c, COOKIE));
   if (!s) return fail(c, 401, "no_session", "No session. Start the sample to continue.");
   const db = d1(c.env.DB);
   // Role and membership come from the database on every request, not from the cookie alone.
   const m = await db.first<{ display_name: string; role: Session["role"]; kind: Session["kind"]; time_zone: string }>(
-    "SELECT m.display_name, m.role, m.time_zone, w.kind FROM members m JOIN workspaces w ON w.id = m.workspace_id WHERE m.workspace_id = ? AND m.id = ?", s.ws, s.member);
+    `SELECT m.display_name, m.role, w.kind, COALESCE(o.time_zone, 'UTC') AS time_zone FROM members m JOIN workspaces w ON w.id = m.workspace_id
+     LEFT JOIN org_profile o ON o.workspace_id = m.workspace_id WHERE m.workspace_id = ? AND m.id = ?`, s.ws, s.member);
   if (!m) return fail(c, 401, "no_session", "This sample workspace has expired. Start a new one.");
   c.set("s", { ...s, role: m.role, kind: m.kind, name: m.display_name, time_zone: m.time_zone, db });
   await next();
@@ -142,8 +161,8 @@ app.get("/api/session", async (c) => {
   const s = c.var.s;
   const members = (await listMembers(s.db, s.ws)).map((m) => ({ id: m.id, display_name: m.display_name, title: m.title, role: m.role, plans_work: m.weekly_hours != null }));
   const w = await s.db.first<{ name: string; expires_at: string | null; today_date: string | null }>("SELECT name, expires_at, today_date FROM workspaces WHERE id = ?", s.ws);
-  return c.json({ workspace: { id: s.ws, kind: s.kind, name: w?.name, expires_at: w?.expires_at, today: await todayFor(s.db, s.ws, s.time_zone), today_is_sample: w?.today_date != null },
-    member: { id: s.member, display_name: s.name, role: s.role, time_zone: s.time_zone }, members, analysis_mode: mode(c), recorded_label: RECORDED_LABEL });
+  return c.json({ workspace: { id: s.ws, kind: s.kind, name: w?.name, expires_at: w?.expires_at, today: await todayFor(s.db, s.ws, s.time_zone), today_is_sample: w?.today_date != null, time_zone: s.time_zone },
+    member: { id: s.member, display_name: s.name, role: s.role }, members, analysis_mode: mode(c), recorded_label: RECORDED_LABEL });
 });
 
 app.get("/api/opportunities", async (c) => {
@@ -169,7 +188,7 @@ app.get("/api/pursuits/:id/materials", async (c) => {
 
 app.get("/api/org", async (c) => {
   const s = c.var.s;
-  return c.json({ profile: await s.db.first("SELECT legal_name, entity_type, principal_office, service_area, ages_served, staff, summary, version FROM org_profile WHERE workspace_id = ?", s.ws),
+  return c.json({ profile: await s.db.first("SELECT legal_name, entity_type, principal_office, service_area, ages_served, staff, summary, time_zone, version FROM org_profile WHERE workspace_id = ?", s.ws),
     evidence: await s.db.all("SELECT id, kind, title, body FROM evidence_items WHERE workspace_id = ? ORDER BY id LIMIT 100", s.ws) });
 });
 
@@ -274,6 +293,108 @@ app.put("/api/tasks/:id/owner", async (c) => {
   return c.json({ plan: await planView(s.db, s.ws, t.external_id, s) });
 });
 
+/* ---------- editing: tasks, checklist items, match lines, organization profile ---------- */
+
+const Tri = z.boolean().nullable();
+const Text = (max: number) => z.string().trim().min(2).max(max);
+const changes = (cur: object, set: object) => Object.fromEntries(Object.keys(set).map((k) => [k, { from: (cur as Record<string, unknown>)[k], to: (set as Record<string, unknown>)[k] }]));
+const defined = <T extends object>(o: T) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+
+// A task is an offset from the deadline or a fixed date, never both. Changing which one it is goes through "schedule".
+app.patch("/api/tasks/:id", async (c) => {
+  const s = c.var.s, id = c.req.param("id");
+  if (!canEdit(s)) return denied(c);
+  const b = await body(c, z.object({ version: Version, title: Text(200).optional(), hours: z.number().int().min(1).max(80).optional(), owner_id: Id.nullable().optional(),
+    schedule: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("offset"), offset_days: z.number().int().min(-60).max(365) }),
+      z.object({ kind: z.literal("fixed"), fixed_date: DateOnly, fixed_status: z.enum(["confirmed", "tentative"]) })]).optional(),
+  }).refine((v) => Object.keys(v).length > 1, "Send at least one field to change."));
+  if (!b.ok) return b.res;
+  type T = { external_id: string; title: string; hours: number; owner_id: string | null; offset_days: number | null; fixed_date: string | null; fixed_status: string | null; version: number };
+  const cur = await s.db.first<T>("SELECT external_id, title, hours, owner_id, offset_days, fixed_date, fixed_status, version FROM tasks WHERE workspace_id = ? AND id = ?", s.ws, id);
+  if (!cur) return fail(c, 404, "not_found", "No such task in this workspace.");
+  const { version, schedule, ...rest } = b.data;
+  if (rest.owner_id && !(await s.db.first("SELECT 1 AS x FROM members WHERE workspace_id = ? AND id = ? AND weekly_hours IS NOT NULL", s.ws, rest.owner_id)))
+    return fail(c, 422, "unknown_member", "That person does not take planned work in this workspace.");
+  const set = { ...defined(rest), ...(schedule?.kind === "offset" ? { offset_days: schedule.offset_days, fixed_date: null, fixed_status: null }
+    : schedule ? { offset_days: null, fixed_date: schedule.fixed_date, fixed_status: schedule.fixed_status } : {}) };
+  const next = { ...cur, ...set } as T;
+  const changed = await s.db.run("UPDATE tasks SET title = ?, hours = ?, owner_id = ?, offset_days = ?, fixed_date = ?, fixed_status = ?, version = version + 1 WHERE workspace_id = ? AND id = ? AND version = ?",
+    next.title, next.hours, next.owner_id, next.offset_days, next.fixed_date, next.fixed_status, s.ws, id, version);
+  if (changed !== 1) return conflict(c, cur.version);
+  await audit(s, "task.update", id, changes(cur, set));
+  return c.json({ plan: await planView(s.db, s.ws, cur.external_id, s) });
+});
+
+app.patch("/api/materials/:id", async (c) => {
+  const s = c.var.s, id = c.req.param("id");
+  if (!canEdit(s)) return denied(c);
+  const b = await body(c, z.object({ version: Version, title: Text(200).optional(), kind: Text(40).optional(), status: z.enum(["missing", "requested", "drafting", "in_hand"]).optional() })
+    .refine((v) => Object.keys(v).length > 1, "Send at least one field to change."));
+  if (!b.ok) return b.res;
+  const cur = await s.db.first<{ external_id: string; title: string; kind: string; status: string; version: number }>("SELECT external_id, title, kind, status, version FROM materials WHERE workspace_id = ? AND id = ?", s.ws, id);
+  if (!cur) return fail(c, 404, "not_found", "No such checklist item in this workspace.");
+  const { version, ...rest } = b.data, set = defined(rest), next = { ...cur, ...set };
+  const changed = await s.db.run("UPDATE materials SET title = ?, kind = ?, status = ?, version = version + 1 WHERE workspace_id = ? AND id = ? AND version = ?", next.title, next.kind, next.status, s.ws, id, version);
+  if (changed !== 1) return conflict(c, cur.version);
+  await audit(s, "material.update", id, changes(cur, set));
+  return c.json({ materials: await materialsView(s.db, s.ws, cur.external_id, s) });
+});
+
+// The three 2 CFR 200.306(b) checks are reviewer statements: true, false, or null for "not confirmed yet". Code counts the line from them.
+app.patch("/api/match-lines/:id", async (c) => {
+  const s = c.var.s, id = c.req.param("id");
+  if (!canEdit(s)) return denied(c);
+  const b = await body(c, z.object({ version: Version, label: Text(200).optional(), amount_cents: z.number().int().min(0).max(100_000_000_000).optional(), note: z.string().trim().max(300).nullable().optional(),
+    verifiable: Tri.optional(), not_other_federal: Tri.optional(), non_federal_source: Tri.optional() }).refine((v) => Object.keys(v).length > 1, "Send at least one field to change."));
+  if (!b.ok) return b.res;
+  type L = { external_id: string; label: string; amount_cents: number; note: string | null; verifiable: number | null; not_other_federal: number | null; non_federal_source: number | null; version: number };
+  const cur = await s.db.first<L>("SELECT external_id, label, amount_cents, note, verifiable, not_other_federal, non_federal_source, version FROM match_lines WHERE workspace_id = ? AND id = ?", s.ws, id);
+  if (!cur) return fail(c, 404, "not_found", "No such match line in this workspace.");
+  const { version, ...rest } = b.data;
+  const set = Object.fromEntries(Object.entries(defined(rest)).map(([k, v]) => [k, typeof v === "boolean" ? Number(v) : v])), next = { ...cur, ...set } as L;
+  const changed = await s.db.run("UPDATE match_lines SET label = ?, amount_cents = ?, note = ?, verifiable = ?, not_other_federal = ?, non_federal_source = ?, version = version + 1 WHERE workspace_id = ? AND id = ? AND version = ?",
+    next.label, next.amount_cents, next.note, next.verifiable, next.not_other_federal, next.non_federal_source, s.ws, id, version);
+  if (changed !== 1) return conflict(c, cur.version);
+  await audit(s, "match_line.update", id, changes(cur, set));
+  return c.json({ opportunity: await opportunityView(s.db, s.ws, cur.external_id) });
+});
+
+const validZone = (tz: string) => { try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return true; } catch { return false; } };
+app.patch("/api/org", async (c) => {
+  const s = c.var.s;
+  if (!canEdit(s)) return denied(c);
+  const opt = (max: number) => z.string().trim().max(max).nullable().optional();
+  const b = await body(c, z.object({ version: Version, legal_name: Text(200).optional(), entity_type: opt(120), principal_office: opt(200), service_area: opt(200), ages_served: opt(60), staff: opt(200), summary: opt(500),
+    time_zone: z.string().max(64).refine(validZone, "Use an IANA time zone name such as America/Chicago.").optional() }).refine((v) => Object.keys(v).length > 1, "Send at least one field to change."));
+  if (!b.ok) return b.res;
+  type P = { legal_name: string; entity_type: string | null; principal_office: string | null; service_area: string | null; ages_served: string | null; staff: string | null; summary: string | null; time_zone: string; version: number };
+  const cur = await s.db.first<P>("SELECT legal_name, entity_type, principal_office, service_area, ages_served, staff, summary, time_zone, version FROM org_profile WHERE workspace_id = ?", s.ws);
+  if (!cur) return fail(c, 404, "not_found", "This workspace has no organization profile.");
+  const { version, ...rest } = b.data, set = defined(rest), next = { ...cur, ...set } as P;
+  const changed = await s.db.run("UPDATE org_profile SET legal_name = ?, entity_type = ?, principal_office = ?, service_area = ?, ages_served = ?, staff = ?, summary = ?, time_zone = ?, version = version + 1 WHERE workspace_id = ? AND version = ?",
+    next.legal_name, next.entity_type, next.principal_office, next.service_area, next.ages_served, next.staff, next.summary, next.time_zone, s.ws, version);
+  if (changed !== 1) return conflict(c, cur.version);
+  await audit(s, "org.update", s.ws, changes(cur, set));
+  return c.json({ profile: { ...next, version: cur.version + 1 } });
+});
+
+/* ---------- saved opportunities: save, dismiss or restore a feed item ---------- */
+
+app.post("/api/opportunities/:id/:act{save|dismiss|restore}", async (c) => {
+  const s = c.var.s, id = c.req.param("id"), act = c.req.param("act");
+  if (!canEdit(s)) return denied(c);
+  if (!(await s.db.first("SELECT 1 AS x FROM opportunities WHERE workspace_id = ? AND external_id = ?", s.ws, id))) return fail(c, 404, "not_found", "No such opportunity in this workspace.");
+  const saved = !!(await getPursuit(s.db, s.ws, id));
+  if (act === "save") { if (!saved) await savePursuit(s.db, s.ws, id, s.member, await todayFor(s.db, s.ws, s.time_zone)); }
+  // A saved opportunity carries reviews, a plan and decision records, so it cannot be dismissed out from under them.
+  else if (saved) return fail(c, 409, "already_saved", "This opportunity is saved. Record a pass decision instead of dismissing it.");
+  else if (act === "dismiss") await s.db.run("INSERT OR IGNORE INTO dismissals (workspace_id, external_id, dismissed_by, dismissed_at) VALUES (?,?,?,?)", s.ws, id, s.member, now());
+  else await s.db.run("DELETE FROM dismissals WHERE workspace_id = ? AND external_id = ?", s.ws, id);
+  await audit(s, `opportunity.${act}`, id);
+  return c.json(await feedView(s.db, s.ws, await todayFor(s.db, s.ws, s.time_zone)));
+});
+
 // A decision is a new immutable record every time. Pursue is refused on an eligibility conflict; the fit score is not consulted.
 app.post("/api/pursuits/:id/decision", async (c) => {
   const s = c.var.s, id = c.req.param("id");
@@ -298,8 +419,11 @@ app.post("/api/pursuits/:id/decision", async (c) => {
 app.get("/api/decisions", async (c) => {
   const s = c.var.s;
   const rows = await s.db.all<{ id: string; external_id: string; opp_version: number; decision: string; decided_at: string; snapshot: string }>(
-    "SELECT id, external_id, opp_version, decision, decided_at, snapshot FROM decisions WHERE workspace_id = ? ORDER BY decided_at DESC, rowid DESC LIMIT 50", s.ws);
-  return c.json({ decisions: rows.map(({ snapshot, ...r }) => ({ ...r, snapshot: JSON.parse(snapshot) as DecisionSnapshot })) });
+    `SELECT d.id, d.external_id, d.opp_version, d.decision, d.decided_at, d.snapshot,
+       (SELECT MAX(o.version) FROM opportunities o WHERE o.workspace_id = d.workspace_id AND o.external_id = d.external_id) AS current_version
+     FROM decisions d WHERE d.workspace_id = ? ORDER BY d.decided_at DESC, d.rowid DESC LIMIT 50`, s.ws);
+  // A record never changes. Whether the notice has moved on since is worked out when it is read.
+  return c.json({ decisions: rows.map(({ snapshot, ...r }) => ({ ...r, stale: (r as unknown as { current_version: number }).current_version > r.opp_version, snapshot: JSON.parse(snapshot) as DecisionSnapshot })) });
 });
 
 /* ---------- eligibility review job ---------- */
@@ -321,6 +445,7 @@ app.post("/api/opportunities/:id/versions/:v/review", async (c) => {
   if (!Number.isInteger(v) || !(await s.db.first("SELECT 1 AS x FROM opportunities WHERE workspace_id = ? AND external_id = ? AND version = ?", s.ws, id, v)))
     return fail(c, 404, "not_found", "No such opportunity version in this workspace.");
   const m = mode(c);
+  if (!(await getPursuit(s.db, s.ws, id))) return fail(c, 422, "not_saved", "Save this opportunity before reviewing it.");
   if (m === "recorded" && !recordedFor(id, v)) return fail(c, 422, "no_recording", "No recorded example exists for this version, and live review is not available in this workspace.");
   const t = now();
   await s.db.run("INSERT OR IGNORE INTO jobs (workspace_id, id, kind, status, input, mode, created_at, updated_at) VALUES (?, ?, 'eligibility', 'queued', ?, ?, ?, ?)", s.ws, b.data.idempotency_key, input, m, t, t);
@@ -400,8 +525,9 @@ app.all("/api/*", (c) => fail(c, 404, "not_found", "No such endpoint."));
 // App shell: known routes get it with 200, everything else gets the same shell with a real 404 status.
 app.get("*", async (c) => {
   const shell = await c.env.ASSETS.fetch(new URL("/", c.req.url));
-  const known = APP_ROUTES.test(new URL(c.req.url).pathname);
-  return new Response(shell.body, { status: known ? 200 : 404, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "Content-Security-Policy": CSP, ...HEADERS } });
+  const path = new URL(c.req.url).pathname, known = APP_ROUTES.test(path);
+  return new Response(shell.body, { status: known ? 200 : 404, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "Content-Security-Policy": CSP, ...HEADERS,
+    ...(INDEXABLE.test(path) ? {} : { "X-Robots-Tag": "noindex, nofollow" }) } });
 });
 
 export default app;

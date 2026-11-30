@@ -7,7 +7,7 @@ import { runJob, seedDemo } from "./domain";
 import { d1, signSession } from "./lib";
 import { parseIcs } from "./rules";
 
-const A = "RCF-YCF-2027", B = "TCAT-NSG-2027";
+const A = "RCF-YCF-2027", B = "TCAT-NSG-2027", C = "HCAC-CVM-2027";
 const SECRET = "test-secret";
 
 function world(extraEnv: Record<string, string> = {}) {
@@ -45,11 +45,12 @@ describe("demo session and seed", () => {
     const s = await w.start();
     expect(s.setCookie).toMatch(/HttpOnly/i);
     expect(s.setCookie).toMatch(/SameSite=Lax/i);
-    expect(s.counts).toMatchObject({ members: 3, evidence: 7, funders: 2, opportunities: 3, pursuits: 2, tasks: 33, materials: 10, match_lines: 4, conditions: 4 });
-    expect((await w.call("GET", "/api/session", s.cookie)).json).toMatchObject({ workspace: { kind: "demo", today: "2026-12-09", today_is_sample: true },
-      member: { role: "owner", time_zone: "America/Chicago" }, analysis_mode: "recorded", recorded_label: "Recorded example, not a live analysis" });
+    expect(s.counts).toMatchObject({ members: 3, evidence: 7, funders: 3, opportunities: 4, pursuits: 2, tasks: 33, materials: 10, match_lines: 4, conditions: 4 });
+    expect((await w.call("GET", "/api/session", s.cookie)).json).toMatchObject({ workspace: { kind: "demo", today: "2026-12-09", today_is_sample: true, time_zone: "America/Chicago" },
+      member: { role: "owner" }, analysis_mode: "recorded", recorded_label: "Recorded example, not a live analysis" });
     const feed = (await w.call("GET", "/api/opportunities", s.cookie)).json;
-    expect(feed.opportunities.map((o: any) => [o.external_id, o.version, o.version_count, o.deadline_date, o.deadline_status])).toEqual([[A, 2, 2, "2027-01-22", "confirmed"], [B, 1, 1, "2027-03-12", "tentative"]]);
+    expect(feed.opportunities.map((o: any) => [o.external_id, o.version, o.version_count, o.deadline_date, o.deadline_status])).toEqual([[A, 2, 2, "2027-01-22", "confirmed"], [C, 1, 1, "2027-02-26", "confirmed"], [B, 1, 1, "2027-03-12", "tentative"]]);
+    expect(feed.opportunities.map((o: any) => [o.saved, o.dismissed])).toEqual([[true, false], [false, false], [true, false]]);
     expect((await w.call("GET", "/api/session", s.cookie.replace(/.$/, "x"))).status).toBe(401); // tampered signature
   });
 
@@ -89,7 +90,9 @@ describe("roles and request limits", () => {
       ["PUT", `/api/pursuits/${A}/deadline`, { version: 1, date: "2027-01-15" }], ["PATCH", `/api/pursuits/${A}`, { version: 1, fit_score: 100 }],
       ["PUT", "/api/tasks/T-06/owner", { version: 1, member_id: "M" }], ["POST", `/api/pursuits/${A}/decision`, { idempotency_key: key("d"), version: 1, decision: "pass" }],
       ["POST", `/api/opportunities/${B}/versions/1/review`, { idempotency_key: key("r") }], ["POST", "/api/exports", { idempotency_key: key("e"), external_id: A }],
-      ["POST", "/api/sources/synthetic/refresh", undefined], ["POST", `/api/jobs/${key("r")}/cancel`, {}]];
+      ["POST", "/api/sources/synthetic/refresh", undefined], ["POST", `/api/jobs/${key("r")}/cancel`, {}],
+      ["PATCH", "/api/tasks/T-06", { version: 1, hours: 2 }], ["PATCH", "/api/materials/M-02", { version: 1, status: "requested" }], ["PATCH", "/api/match-lines/ML-02", { version: 1, verifiable: true }],
+      ["PATCH", "/api/org", { version: 1, time_zone: "UTC" }], ["POST", `/api/opportunities/${C}/save`, undefined], ["POST", `/api/opportunities/${C}/dismiss`, undefined]];
     for (const [m, path, b] of tries) {
       const r = await w.call(m, path, s.cookie, b);
       expect([path, r.status, r.json.error.code]).toEqual([path, 403, "forbidden"]);
@@ -437,5 +440,137 @@ describe("exports", () => {
     expect(text).toContain(`"'=HYPERLINK(""http://x"",""Letter"")",letter,Missing`);
     expect(text).toContain("'@SUM(A1:A9),budget,");
     for (const l of text.split("\r\n")) expect(l).not.toMatch(/^[=+\-@]/);
+  });
+});
+
+describe("round 2: editing, saved opportunities, organization, pilot interest", () => {
+  it("edits a task's hours, owner and schedule with version checks and audit; the plan follows", async () => {
+    const w = world(), s = await w.start();
+    // Hours: one more hour in Mateus's full week of 18 Jan tips it over capacity.
+    const a = await w.call("PATCH", "/api/tasks/T-25", s.cookie, { version: 1, hours: 3 });
+    expect(a.json.plan.plan.items.find((i: any) => i.id === "T-25")).toMatchObject({ hours: 3, over: true });
+    expect(a.json.plan.plan.counts.over).toBe(6);
+    expect((await w.call("PATCH", "/api/tasks/T-25", s.cookie, { version: 1, hours: 1 })).status).toBe(409);
+    // Offset to fixed: it stops following the deadline. Fixed back to offset: it follows again.
+    const fixed = await w.call("PATCH", "/api/tasks/T-06", s.cookie, { version: 1, owner_id: "M", schedule: { kind: "fixed", fixed_date: "2026-12-18", fixed_status: "tentative" } });
+    expect(fixed.json.plan.plan.items.find((i: any) => i.id === "T-06")).toMatchObject({ fixed: true, date: "2026-12-18", status: "tentative", owner_id: "M" });
+    expect(fixed.json.plan.plan.counts.fixed).toBe(5);
+    const p = fixed.json.plan;
+    const moved = await w.call("PUT", `/api/pursuits/${A}/deadline`, s.cookie, { version: p.pursuit_version, date: "2027-01-15" });
+    expect(moved.json.plan.plan.items.find((i: any) => i.id === "T-06")).toMatchObject({ date: "2026-12-18", was: null });
+    expect(moved.json.plan.plan.counts).toMatchObject({ moved: 28, fixed: 5 });
+    const back = await w.call("PATCH", "/api/tasks/T-06", s.cookie, { version: 2, schedule: { kind: "offset", offset_days: 30 } });
+    expect(back.json.plan.plan.items.find((i: any) => i.id === "T-06")).toMatchObject({ fixed: false, date: "2026-12-16", was: "2026-12-23" });
+    for (const bad of [{ version: 3, hours: 0 }, { version: 3, schedule: { kind: "fixed", fixed_date: "2026-12-18T09:00", fixed_status: "confirmed" } }, { version: 3, schedule: { kind: "fixed", fixed_date: "2026-12-18" } }, { version: 3 }])
+      expect((await w.call("PATCH", "/api/tasks/T-06", s.cookie, bad)).status).toBe(400);
+    expect((await w.call("PATCH", "/api/tasks/T-06", s.cookie, { version: 3, owner_id: "R" })).json.error.code).toBe("unknown_member");
+    expect((await w.call("PATCH", "/api/tasks/T-99", s.cookie, { version: 1, hours: 2 })).status).toBe(404);
+    expect(w.events(s.ws)).toEqual(["demo.start", "task.update", "task.update", "deadline.move", "task.update"]);
+  });
+
+  it("edits checklist items and match lines; a match line is counted only when a reviewer confirms all three checks", async () => {
+    const w = world(), s = await w.start();
+    const m = await w.call("PATCH", "/api/materials/M-02", s.cookie, { version: 1, status: "requested", title: "Letter of support: Eastgate Tenants' Association (chair)" });
+    expect(m.json.materials.materials.find((x: any) => x.id === "M-02")).toMatchObject({ status: "requested", status_words: "Requested", version: 2, title: "Letter of support: Eastgate Tenants' Association (chair)" });
+    expect((await w.call("PATCH", "/api/materials/M-02", s.cookie, { version: 1, status: "in_hand" })).status).toBe(409);
+    expect((await w.call("PATCH", "/api/materials/M-02", s.cookie, { version: 2, status: "lost" })).status).toBe(400);
+    // The board voted: its line becomes countable and the shortfall drops by exactly its amount.
+    const before = (await w.opp(s.cookie, A)).match;
+    expect(before.lines.find((l: any) => l.id === "ML-02")).toMatchObject({ state: "pending", version: 1 });
+    const l = await w.call("PATCH", "/api/match-lines/ML-02", s.cookie, { version: 1, verifiable: true, note: "Board resolution of 15 Dec 2026." });
+    expect(l.json.opportunity.match).toMatchObject({ counted_cents: 1_500_000, pending_cents: 600_000, status: "pending_clarification" });
+    expect(l.json.opportunity.match.readings.map((r: any) => r.shortfall_cents)).toEqual([500_000, 100_000]);
+    const ex = await w.call("PATCH", "/api/match-lines/ML-01", s.cookie, { version: 1, not_other_federal: false, amount_cents: 950_000 });
+    expect(ex.json.opportunity.match.lines.find((x: any) => x.id === "ML-01")).toMatchObject({ state: "excluded", amount_cents: 950_000, reasons: ["Already counted toward another federal award"] });
+    expect((await w.call("PATCH", "/api/match-lines/ML-01", s.cookie, { version: 1, verifiable: null })).status).toBe(409);
+    expect((await w.call("PATCH", "/api/match-lines/ML-01", s.cookie, { version: 2, amount_cents: 12.5 })).status).toBe(400);
+    expect(w.events(s.ws)).toEqual(["demo.start", "material.update", "match_line.update", "match_line.update"]);
+  });
+
+  it("saves, dismisses and restores a feed item; a saved one is reviewed through the same job pipeline", async () => {
+    const w = world(), s = await w.start();
+    const item = (r: any) => r.json.opportunities.find((o: any) => o.external_id === C);
+    expect((await w.review(s.cookie, C, 1, "c-early")).json.error.code).toBe("not_saved");
+    expect(item(await w.call("POST", `/api/opportunities/${C}/dismiss`, s.cookie))).toMatchObject({ saved: false, dismissed: true });
+    expect(item(await w.call("POST", `/api/opportunities/${C}/restore`, s.cookie))).toMatchObject({ saved: false, dismissed: false });
+    expect(item(await w.call("POST", `/api/opportunities/${C}/save`, s.cookie))).toMatchObject({ saved: true, dismissed: false, decision: "undecided" });
+    expect(item(await w.call("POST", `/api/opportunities/${C}/save`, s.cookie))).toMatchObject({ saved: true });   // saving twice is harmless
+    expect((await w.call("POST", `/api/opportunities/${C}/dismiss`, s.cookie)).json.error.code).toBe("already_saved");
+    let v = await w.opp(s.cookie, C);
+    expect(v).toMatchObject({ pursuit: { decision: "undecided", grant_requested_cents: 1_500_000, match_basis: "none" }, match: { status: "no_match_required" }, eligibility: { state: "not_reviewed" } });
+    expect(await w.plan(s.cookie, C)).toMatchObject({ plan: { deadline: "2027-02-26", confirmed: true, counts: { total: 0 } } });
+    const job = await w.review(s.cookie, C, 1, "c-run");
+    expect([job.status, job.json.job.status, job.json.job.mode]).toEqual([202, "reviewable", "recorded"]);
+    v = await w.opp(s.cookie, C);
+    expect(v.conditions.map((c: any) => [c.kind, c.verdict, c.span_status])).toEqual([["entity_type", "met", "verified"], ["other", "unknown", "verified"]]);
+    expect(v).toMatchObject({ eligibility: { state: "unresolved", unknown: 1 }, pursue_blocked: null, review: { recorded: true } });
+    expect((await w.call("POST", "/api/opportunities/NOPE/save", s.cookie)).status).toBe(404);
+    expect(w.events(s.ws)).toEqual(["demo.start", "opportunity.dismiss", "opportunity.restore", "opportunity.save", "opportunity.save", "job.create"]);
+  });
+
+  it("the organization profile is editable, and its time zone decides when reminders fall", async () => {
+    const w = world(), s = await w.start();
+    const org = (await w.call("GET", "/api/org", s.cookie)).json;
+    expect(org.profile).toMatchObject({ legal_name: "Lanternworks Youth Print & Mural Studio", time_zone: "America/Chicago", version: 1 });
+    expect((await w.plan(s.cookie)).reminders[0]).toMatchObject({ date: "2027-01-15", local_time: "09:00", time_zone: "America/Chicago", at_utc: "2027-01-15T15:00:00.000Z" });
+    expect((await w.call("PATCH", "/api/org", s.cookie, { version: 1, time_zone: "Mars/Olympus" })).status).toBe(400);
+    const up = await w.call("PATCH", "/api/org", s.cookie, { version: 1, time_zone: "America/New_York", staff: "Two staff and a part-time bookkeeper" });
+    expect(up.json.profile).toMatchObject({ time_zone: "America/New_York", staff: "Two staff and a part-time bookkeeper", version: 2 });
+    expect((await w.call("PATCH", "/api/org", s.cookie, { version: 1, staff: "x y" })).status).toBe(409);
+    expect((await w.call("GET", "/api/session", s.cookie)).json.workspace.time_zone).toBe("America/New_York");
+    expect((await w.plan(s.cookie)).reminders[0]).toMatchObject({ date: "2027-01-15", local_time: "09:00", time_zone: "America/New_York", at_utc: "2027-01-15T14:00:00.000Z" });
+    // A tentative deadline has no reminders in the plan and no alarm in the calendar file; confirming it brings both back.
+    const p = await w.plan(s.cookie);
+    const moved = await w.call("PUT", `/api/pursuits/${A}/deadline`, s.cookie, { version: p.pursuit_version, date: "2027-01-20" });
+    expect(moved.json.plan.reminders).toEqual([]);
+    await w.call("POST", "/api/exports", s.cookie, { idempotency_key: key("tz-tentative"), external_id: A });
+    const t = parseIcs((await w.call("GET", `/api/exports/${key("tz-tentative")}/ics`, s.cookie)).text);
+    expect(t.flatMap((e) => (e.status === "TENTATIVE" ? e.alarms : []))).toEqual([]);
+    expect(t.filter((e) => e.alarms.length)).toEqual([]);   // fixed confirmed tasks carry no alarm either: reminders are for deadlines
+    await w.call("PUT", `/api/pursuits/${A}/deadline`, s.cookie, { version: moved.json.plan.pursuit_version, date: "2027-01-20", confirmed: true });
+    await w.call("POST", "/api/exports", s.cookie, { idempotency_key: key("tz-confirmed"), external_id: A });
+    const cnf = parseIcs((await w.call("GET", `/api/exports/${key("tz-confirmed")}/ics`, s.cookie)).text);
+    expect(cnf[0]).toMatchObject({ start: "20270120", status: "CONFIRMED", alarms: ["-PT159H", "-PT15H"] });   // 09:00 seven days and one day before, in the reader's own zone
+    expect(cnf.filter((e) => e.alarms.length)).toHaveLength(1);
+  });
+
+  it("decision records say when the notice has moved on since they were made", async () => {
+    const w = world(), s = await w.start();
+    const v = await w.opp(s.cookie, A);
+    await w.call("POST", `/api/pursuits/${A}/decision`, s.cookie, { idempotency_key: key("early"), version: v.pursuit.version, decision: "pursue" });
+    const list = async () => (await w.call("GET", "/api/decisions", s.cookie)).json.decisions;
+    expect((await list())[0]).toMatchObject({ opp_version: 2, current_version: 2, stale: false });
+    await w.call("POST", "/api/sources/synthetic/refresh", s.cookie);
+    expect((await list())[0]).toMatchObject({ opp_version: 2, current_version: 3, stale: true, snapshot: { opportunity: { version: 2 } } });
+  });
+
+  it("pilot interest is stored privately with consent, deduplicated, capped, and has no read route", async () => {
+    const w = world();
+    const post = (b: unknown) => w.call("POST", "/api/pilot-interest", undefined, b);
+    const ok = { email: " Dana@Example.org ", organisation: "Riverside Youth Choir", note: "Two staff, four applications a year.", consent: true };
+    expect((await post(ok)).status).toBe(201);
+    expect(w.raw.prepare("SELECT email, organisation, note, consent FROM pilot_interest").all()).toEqual([{ email: "dana@example.org", organisation: "Riverside Youth Choir", note: "Two staff, four applications a year.", consent: 1 }]);
+    expect((await post(ok)).status).toBe(200);   // same address again: acknowledged, no second row
+    expect(w.raw.prepare("SELECT COUNT(*) AS n FROM pilot_interest").get()).toEqual({ n: 1 });
+    for (const bad of [{ ...ok, consent: false }, { ...ok, consent: undefined }, { ...ok, email: "not-an-email" }, { ...ok, organisation: "" }, { ...ok, note: "x".repeat(501) }])
+      expect((await post(bad)).status).toBe(400);
+    expect((await w.call("POST", "/api/pilot-interest", undefined, ok, { Origin: "https://elsewhere.example" })).status).toBe(403);
+    for (const path of ["/api/pilot-interest", "/api/pilot-interest/1"]) expect((await w.call("GET", path)).status).not.toBe(200);
+    const s = await w.start();
+    expect((await w.call("GET", "/api/pilot-interest", s.cookie)).status).toBe(404);
+    // The daily cap: fill the table to it, then one more is refused.
+    const ins = w.raw.prepare("INSERT INTO pilot_interest (at, email, organisation, consent) VALUES (?, ?, 'x', 1)");
+    for (let i = 0; i < 199; i++) ins.run(new Date().toISOString(), `p${i}@example.org`);
+    const full = await post({ ...ok, email: "late@example.org" });
+    expect([full.status, full.json.error.code]).toEqual([429, "try_later"]);
+    expect(w.raw.prepare("SELECT COUNT(*) AS n FROM pilot_interest").get()).toEqual({ n: 200 });
+  });
+
+  it("only the marketing routes are indexable", async () => {
+    const w = world(), s = await w.start();
+    expect((await w.call("GET", "/pricing")).res.headers.get("x-robots-tag")).toBeNull();
+    for (const p of ["/season", "/records", "/organization", "/no-such-page"]) expect((await w.call("GET", p)).res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect((await w.call("GET", "/api/session", s.cookie)).res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect([(await w.call("GET", "/pricing")).status, (await w.call("GET", "/organization")).status]).toEqual([200, 200]);
   });
 });

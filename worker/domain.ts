@@ -5,7 +5,7 @@ import fixture from "../fixtures/synthetic-case.json";
 import recorded from "../fixtures/recorded-extraction.json";
 import { Extraction, PROMPT_VERSION, REVIEW_SYSTEM, applyReview, reviewUser, withinBounds } from "./analyze";
 import { csv, type d1 } from "./lib";
-import { PaidCallRefused, meteredClaude } from "./meter";
+import { PaidCallRefused, markUnknown, meteredClaude } from "./meter";
 import { REMINDER_DAYS, addDays, buildIcs, buildPlan, decisionBlocked, eligibility, freshness, matchReview, planSentence, reminders,
   type IcsEvent, type Lane, type MatchInput, type PlanTask, type Verdict } from "./rules";
 
@@ -16,7 +16,7 @@ const LIVE_TIMEOUT_MS = 90_000;
 const nowIso = () => new Date().toISOString();
 
 // Every table that holds workspace rows.
-const WS_TABLES = ["audit_events", "exports", "decisions", "jobs", "conditions", "reviews", "match_lines", "materials", "tasks", "pursuits", "refresh_state",
+const WS_TABLES = ["dismissals", "audit_events", "exports", "decisions", "jobs", "conditions", "reviews", "match_lines", "materials", "tasks", "pursuits", "refresh_state",
   "guidance_sections", "opportunities", "funders", "evidence_items", "org_profile", "members"];
 
 export async function wipeWorkspace(db: Sql, ws: string, andWorkspace = false) {
@@ -89,7 +89,7 @@ export async function seedDemo(db: Sql, ws: string): Promise<Record<string, numb
     materials: await load(db, ws, "materials", ["id", "external_id", "task_id", "kind", "title", "status", "evidence_id"], f.materials),
     match_lines: await load(db, ws, "match_lines", ["id", "external_id", "label", "amount_cents", "source_kind", "evidence_id", "note", "verifiable", "not_other_federal", "non_federal_source"], f.match_lines),
   };
-  await load(db, ws, "org_profile", ["legal_name", "entity_type", "principal_office", "service_area", "ages_served", "staff", "summary"], [f.profile]);
+  await load(db, ws, "org_profile", ["legal_name", "entity_type", "principal_office", "service_area", "ages_served", "staff", "summary", "time_zone"], [f.profile]);
   // Opportunities arrive through the importer seam, oldest version first.
   for (const o of [...f.opportunities].sort((a, b) => a.version - b.version)) if (await importOpportunityVersion(db, ws, o, f.sections)) n.opportunities!++;
   // Riverbend v2 starts with its recorded review already applied, through the same pipeline a job uses. Three Counties starts unreviewed.
@@ -129,8 +129,8 @@ type ReviewRow = { opp_version: number; run_id: string; model: string; prompt_ve
   match_percent_text: string | null; match_basis_read: string; match_section_no: number | null; match_quote: string | null; match_span_status: string };
 
 async function pursuitMatch(db: Sql, ws: string, p: Pursuit) {
-  const lines = await db.all<{ id: string; label: string; amount_cents: number; source_kind: string; note: string | null; evidence_title: string | null; verifiable: number | null; not_other_federal: number | null; non_federal_source: number | null }>(
-    `SELECT l.id, l.label, l.amount_cents, l.source_kind, l.note, e.title AS evidence_title, l.verifiable, l.not_other_federal, l.non_federal_source FROM match_lines l
+  const lines = await db.all<{ id: string; version: number; label: string; amount_cents: number; source_kind: string; note: string | null; evidence_title: string | null; verifiable: number | null; not_other_federal: number | null; non_federal_source: number | null }>(
+    `SELECT l.id, l.version, l.label, l.amount_cents, l.source_kind, l.note, e.title AS evidence_title, l.verifiable, l.not_other_federal, l.non_federal_source FROM match_lines l
      LEFT JOIN evidence_items e ON e.workspace_id = l.workspace_id AND e.id = l.evidence_id WHERE l.workspace_id = ? AND l.external_id = ? ORDER BY l.id`, ws, p.external_id);
   const tri = (v: number | null) => (v == null ? null : v === 1);
   return matchReview({ grant_cents: p.grant_requested_cents, percent_bp: p.match_percent_bp, basis: p.match_basis,
@@ -183,8 +183,9 @@ export async function opportunityView(db: Sql, ws: string, id: string, sectionsV
 export type OpportunityView = NonNullable<Awaited<ReturnType<typeof opportunityView>>>;
 
 export async function feedView(db: Sql, ws: string, today: string) {
-  const rows = await db.all<Opp & { version_count: number; decision: string | null; reviewed_version: number | null }>(
-    `SELECT o.*, f.name AS funder_name, p.decision,
+  const rows = await db.all<Opp & { version_count: number; decision: string | null; reviewed_version: number | null; saved: number; dismissed: number }>(
+    `SELECT o.*, f.name AS funder_name, p.decision, p.external_id IS NOT NULL AS saved,
+       EXISTS (SELECT 1 FROM dismissals d WHERE d.workspace_id = o.workspace_id AND d.external_id = o.external_id) AS dismissed,
        (SELECT COUNT(*) FROM opportunities v WHERE v.workspace_id = o.workspace_id AND v.external_id = o.external_id) AS version_count,
        (SELECT MAX(r.opp_version) FROM reviews r WHERE r.workspace_id = o.workspace_id AND r.external_id = o.external_id) AS reviewed_version
      FROM opportunities o JOIN funders f ON f.workspace_id = o.workspace_id AND f.id = o.funder_id
@@ -192,7 +193,7 @@ export async function feedView(db: Sql, ws: string, today: string) {
      WHERE o.workspace_id = ? AND o.is_current = 1 ORDER BY o.deadline_date IS NULL, o.deadline_date LIMIT 100`, ws);
   const refresh = await db.all<{ source: string; last_ok_at: string | null; last_attempt_at: string | null; last_error: string | null }>(
     "SELECT source, last_ok_at, last_attempt_at, last_error FROM refresh_state WHERE workspace_id = ? ORDER BY source DESC", ws);
-  return { today, opportunities: rows.map((r) => ({ ...r, saved: r.decision != null })), sources: refresh.map((r) => ({ ...r, ...freshness(r, today) })) };
+  return { today, opportunities: rows.map((r) => ({ ...r, saved: r.saved === 1, dismissed: r.dismissed === 1 })), sources: refresh.map((r) => ({ ...r, ...freshness(r, today) })) };
 }
 
 const lanesOf = (members: Member[]): Lane[] => members.filter((m) => m.weekly_hours != null).map((m) => ({ id: m.id, name: m.display_name, title: m.title, weekly_hours: m.weekly_hours!,
@@ -230,12 +231,12 @@ export async function materialsView(db: Sql, ws: string, id: string, viewer: { t
   const pv = await planView(db, ws, id, viewer);
   if (!pv) return null;
   const names = new Map((await listMembers(db, ws)).map((m) => [m.id, m.display_name]));
-  const rows = await db.all<{ id: string; task_id: string; kind: string; title: string; status: string; evidence_title: string | null }>(
-    `SELECT m.id, m.task_id, m.kind, m.title, m.status, e.title AS evidence_title FROM materials m LEFT JOIN evidence_items e ON e.workspace_id = m.workspace_id AND e.id = m.evidence_id
+  const rows = await db.all<{ id: string; version: number; task_id: string; kind: string; title: string; status: string; evidence_title: string | null }>(
+    `SELECT m.id, m.version, m.task_id, m.kind, m.title, m.status, e.title AS evidence_title FROM materials m LEFT JOIN evidence_items e ON e.workspace_id = m.workspace_id AND e.id = m.evidence_id
      WHERE m.workspace_id = ? AND m.external_id = ? ORDER BY m.id`, ws, id);
   const items = new Map(pv.plan.items.map((i) => [i.id, i]));
   return { external_id: id, title: pv.title, funder: pv.funder, deadline: { date: pv.plan.deadline, confirmed: pv.plan.confirmed },
-    materials: rows.map((m) => { const t = items.get(m.task_id)!; return { id: m.id, kind: m.kind, title: m.title, status: m.status, status_words: STATUS_WORDS[m.status]!, evidence: m.evidence_title,
+    materials: rows.map((m) => { const t = items.get(m.task_id)!; return { id: m.id, version: m.version, kind: m.kind, title: m.title, status: m.status, status_words: STATUS_WORDS[m.status]!, evidence: m.evidence_title,
       task_id: m.task_id, task_version: pv.task_versions[m.task_id]!, owner_id: t.owner_id, owner: t.owner_id ? names.get(t.owner_id) ?? null : null,
       due_date: t.date, was_date: t.was, date_status: t.status, flags: t.flags.filter((f) => f !== "No owner") }; }) };
 }
@@ -297,9 +298,25 @@ export type DecisionSnapshot = Awaited<ReturnType<typeof buildDecision>>;
 
 /* ---------- the eligibility review job ---------- */
 
-export type Job = { id: string; kind: string; status: string; mode: string; input: string; error: string | null; result: string | null; created_at: string; updated_at: string };
-export const getJob = (db: Sql, ws: string, id: string) =>
-  db.first<Job>("SELECT id, kind, status, mode, input, error, result, created_at, updated_at FROM jobs WHERE workspace_id = ? AND id = ?", ws, id);
+export type Job = { id: string; kind: string; status: string; mode: string; input: string; error: string | null; result: string | null; created_at: string; updated_at: string; next_action?: string | null };
+// What the person can do after a failed run. Plain words for every code a job can end with; nothing here is provider text.
+const NEXT: Record<string, string> = {
+  timeout: "The review took longer than 90 seconds and was stopped. Nothing was stored. Any charge for that call is held as unknown until an operator reconciles it. You can run the review again.",
+  no_key: "Live review is not set up on this server. An operator needs to add the API key. Nothing was stored.",
+  cap_reached: "The spending limit for live reviews has been reached. An operator needs to look at the ledger. Nothing was stored.",
+  kill_switch: "Live reviews are switched off by the operator. Nothing was stored.",
+  stale_prices: "The price table is out of date, so paid reviews are paused until an operator checks it. Nothing was stored.",
+  refusal: "The model declined to review this notice. Nothing was stored. Read the guidance by hand, or run the review again.",
+  truncated: "The review was cut off before it finished. Nothing was stored. You can run it again.",
+  malformed: "The review came back in a form that failed validation. Nothing was stored. You can run it again.",
+  no_recording: "No recorded example exists for this notice version.",
+  no_guidance: "This notice version has no stored guidance to review.",
+};
+export const jobNextAction = (code: string | null) => NEXT[code ?? ""] ?? "The review did not finish. Nothing was stored. You can run it again.";
+export async function getJob(db: Sql, ws: string, id: string): Promise<Job | null> {
+  const j = await db.first<Job>("SELECT id, kind, status, mode, input, error, result, created_at, updated_at FROM jobs WHERE workspace_id = ? AND id = ?", ws, id);
+  return j && { ...j, next_action: j.status === "failed" ? jobNextAction(j.error) : null };
+}
 
 // Runs a queued job to reviewable or failed. A job that is no longer queued is left alone, so a retried request cannot run it twice.
 // Live mode goes through meteredClaude; nothing else may call the provider. Recorded output takes the same path from Extraction.parse onward.
@@ -340,9 +357,28 @@ export async function runJob(db: Sql, env: { ANTHROPIC_API_KEY?: string; CLAUDE_
       JSON.stringify({ ...counts, run_id: runId, model, prompt_version: PROMPT_VERSION }), nowIso(), ws, id);
   } catch (e) {
     // Only a short code is stored: provider messages can carry document text.
+    // The job gave up waiting, but the provider may still have done the work: the ledger row is marked unknown and its reservation stays held.
+    if (e instanceof JobFailure && e.code === "timeout") await markUnknown(db, `${ws}:${id}`);
     const code = e instanceof JobFailure ? e.code : e instanceof PaidCallRefused ? e.reason : e instanceof z.ZodError ? "malformed" : "provider_error";
     await db.run("UPDATE jobs SET status = 'failed', error = ?, updated_at = ? WHERE workspace_id = ? AND id = ? AND status = 'running'", code, nowIso(), ws, id);
   }
 }
 class JobFailure extends Error { constructor(public code: string) { super(code); } }
 
+
+/* ---------- saving an opportunity from the feed ---------- */
+
+// A saved opportunity is a pursuit. Its starting figures come from the notice; everything after that is the reviewer's.
+export async function savePursuit(db: Sql, ws: string, id: string, owner: string, today: string): Promise<boolean> {
+  const o = (await versionsOf(db, ws, id)).find((v) => v.is_current === 1);
+  if (!o) return false;
+  const bp = o.match_percent_bp ?? 0;
+  // ponytail: a notice with no published date gets a tentative placeholder 60 days out; ask for a date at save time if that ever misleads.
+  const date = o.deadline_date ?? addDays(today, 60);
+  await db.run(
+    `INSERT OR IGNORE INTO pursuits (workspace_id, external_id, owner_id, grant_requested_cents, match_percent_bp, match_basis, plan_deadline_date, plan_deadline_confirmed, plan_baseline_date, plan_source_version)
+     VALUES (?,?,?,?,?,?,?,?,?,?)`,
+    ws, id, owner, o.award_ceiling_cents ?? 0, bp, bp === 0 || o.match_basis === "none" ? "none" : "unconfirmed", date, o.deadline_date && o.deadline_status === "confirmed" ? 1 : 0, date, o.version);
+  await db.run("DELETE FROM dismissals WHERE workspace_id = ? AND external_id = ?", ws, id);
+  return true;
+}

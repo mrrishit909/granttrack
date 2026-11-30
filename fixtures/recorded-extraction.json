@@ -189,6 +189,47 @@
      "Is the principal-office rule ever waived for organizations that serve the three counties from outside?"
     ]
    }
+  },
+  {
+   "external_id": "HCAC-CVM-2027",
+   "version": 1,
+   "extraction": {
+    "conditions": [
+     {
+      "kind": "entity_type",
+      "section_no": 2,
+      "quote": "Nonprofit organizations with a principal office in Harlow County may apply.",
+      "requirement": "The applicant is a nonprofit with its principal office in Harlow County.",
+      "evidence_id": "EV-04",
+      "assessment": "met",
+      "rationale": "The lease places the principal office at 418 Tannery Row, Harlow County."
+     },
+     {
+      "kind": "other",
+      "section_no": 2,
+      "quote": "Applicants must have delivered public arts programming for at least two years.",
+      "requirement": "The applicant has delivered public arts programming for at least two years.",
+      "evidence_id": "EV-03",
+      "assessment": "unknown",
+      "rationale": "Enrollment records cover 2025-26 only. One year is shown, not two."
+     }
+    ],
+    "match": {
+     "percent_as_written": null,
+     "basis": "none",
+     "section_no": 3,
+     "quote": "No match is required."
+    },
+    "unknowns": [
+     {
+      "topic": "Program history",
+      "why": "The evidence supplied shows one program year. The guidance asks for two."
+     }
+    ],
+    "questions_for_funder": [
+     "What record of earlier programming does the council accept?"
+    ]
+   }
   }
  ]
 }
