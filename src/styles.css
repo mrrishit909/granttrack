@@ -280,8 +280,8 @@ mark{background:var(--wash);color:var(--ink);border-bottom:2px solid var(--ink);
 .statusline{display:flex;align-items:center;gap:12px;margin-top:6px;padding:2px 0 2px 10px;border-left:4px solid var(--marigold)}
 .statusline [role=status]{flex:1}
 .dismiss{background:none;border:0;padding:0 4px;min-height:32px;color:var(--indigo);text-decoration:underline;text-underline-offset:3px;cursor:pointer;font-weight:500}
-.task-form{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;align-items:end;margin:8px 0;padding-top:12px;border-top:1px solid var(--line)}
-.task-form label{align-self:end}.task-form input,.task-form select{width:100%;min-height:44px;margin:0}
+.task-form{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;align-items:center;margin:8px 0;padding-top:12px;border-top:1px solid var(--line)}
+.task-form label{margin:0}.task-form input,.task-form select{width:100%;min-height:44px;margin:0}
 .task-form .btn,.task-form .flag{grid-column:1/-1}.task-form .btn{justify-self:start;margin-top:8px}
 dialog{max-height:calc(100dvh - 24px);overflow:auto}
 .line-edit,.rename{margin-top:4px;font-size:13px}
@@ -324,6 +324,12 @@ dialog{max-height:calc(100dvh - 24px);overflow:auto}
 .site-foot a{display:inline-flex;align-items:center;min-height:44px;font-weight:600}
 .foot{padding:24px 0 24px}
 
+.chip .status{white-space:nowrap}
+@media (max-width:1279px){
+  /* Narrower week columns: tighter chips so the status word stays on one line. */
+  .cal th,.cal td{padding:8px 4px}
+  .cal .chip{padding:6px 4px;font-size:12px}
+}
 @media (max-width:1100px){
   .wrap{padding:0 24px}
   .top .org{display:none}
@@ -351,7 +357,8 @@ dialog{max-height:calc(100dvh - 24px);overflow:auto}
   .band .small{line-height:18px}
   .assess,.card-foot,.plans{grid-template-columns:1fr}
   .assess section+section{padding-left:0;border-left:0;border-top:1px solid var(--line)}
-  .task-form{grid-template-columns:1fr}
+  .task-form{grid-template-columns:1fr;gap:2px}
+  .top nav a:first-child{display:none}   /* the name above is the way home; five links fit one row */
   .line-edit summary,.rename summary{padding:12px 0}
   body[data-view=season] .site-foot{display:none}
   .sample select,.sample .btn{min-height:44px}

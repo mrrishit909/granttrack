@@ -283,6 +283,9 @@ test("phone: agenda by default, compact deadline bar in thumb reach, bottom shee
   };
   expect(await page.evaluate(() => scrollY)).toBe(0);
   expect(await visibleItems()).toBeGreaterThanOrEqual(3);
+  // All five workspace links fit the nav row without scrolling it.
+  expect(await page.locator(".top nav").evaluate((n) => n.scrollWidth - n.clientWidth)).toBeLessThanOrEqual(0);
+  await expect(page.getByRole("link", { name: "Profile", exact: true })).toBeVisible();
   // The sample bar is one line; the actor switch and reset are behind a menu.
   expect((await page.locator(".sample").boundingBox())!.height).toBeLessThanOrEqual(56);
   await expect(page.getByLabel("Acting as")).toBeHidden();
@@ -428,7 +431,7 @@ test("axe finds no WCAG A or AA violations on the main screens", async ({ page }
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Create export" }).click();
   await expect(page.locator("[data-export]")).toHaveCount(1);
-  for (const p of ["notices", "checklist", "records", "organization"]) {
+  for (const p of ["notices", "checklist", "records", "profile"]) {
     await page.getByRole("link", { name: p[0]!.toUpperCase() + p.slice(1), exact: true }).click();
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await expect(page.locator("main [aria-busy]")).toHaveCount(0);

@@ -26,7 +26,7 @@ type Ctx = { session: SessionInfo | null; loading: boolean; error: ApiError | nu
 const AppCtx = createContext<Ctx>(null as never);
 export const useApp = () => useContext(AppCtx);
 
-const NAV = [["/", "Overview"], ["/season", "Season"], ["/notices", "Notices"], ["/checklist", "Checklist"], ["/records", "Records"], ["/organization", "Organization"]] as const;
+const NAV = [["/", "Overview"], ["/season", "Season"], ["/notices", "Notices"], ["/checklist", "Checklist"], ["/records", "Records"], ["/organization", "Profile"]] as const;
 const TITLES: Record<string, string> = { "/": "GrantTrack: one funding window in the weeks your team has", "/season": "Sample season, Riverbend · GrantTrack", "/notices": "Notices and sources · GrantTrack",
   "/checklist": "Materials checklist · GrantTrack", "/records": "Decision records · GrantTrack", "/organization": "Organization profile · GrantTrack", "/pricing": "Pricing (hypothesis, not on sale) · GrantTrack" };
 
