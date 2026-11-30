@@ -23,7 +23,8 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 /* ---------- match arithmetic: integer cents, basis points, both readings ---------- */
 
 export type MatchBasis = "total_project_cost" | "grant_amount";
-const MAX_GRANT_CENTS = 100_000_000_000; // 1 billion USD: keeps grant * 10000 inside exact integer range
+const MAX_GRANT_CENTS = 100_000_000_000; // 1 billion USD
+export const MAX_MATCH_BP = 50_000;      // 500 percent of the grant. With the grant cap this keeps grant * percent inside exact integer range
 const ceilDiv = (a: number, b: number) => (a - (a % b)) / b + (a % b ? 1 : 0);
 
 // percent of total project cost: match = grant * p / (1 - p), total = grant + match (no other sources).
@@ -31,7 +32,9 @@ const ceilDiv = (a: number, b: number) => (a - (a % b)) / b + (a % b ? 1 : 0);
 // A match is a minimum, so a fraction of a cent rounds up.
 export function matchFor(grantCents: number, percentBp: number, basis: MatchBasis): { basis: MatchBasis; match_cents: number; total_cents: number } {
   if (!Number.isInteger(grantCents) || grantCents < 0 || grantCents > MAX_GRANT_CENTS) throw new RangeError("grant must be whole cents between 0 and 1 billion USD");
-  if (!Number.isInteger(percentBp) || percentBp < 0 || percentBp >= 10_000) throw new RangeError("match percent must be from 0 to under 100, in basis points");
+  if (!Number.isInteger(percentBp) || percentBp < 0 || percentBp > MAX_MATCH_BP) throw new RangeError("match percent must be a whole number of basis points from 0 to 500 percent");
+  // A share of total project cost cannot reach 100 percent: the grant would be nothing. A percent of the grant can (1:1 is 100 percent).
+  if (basis === "total_project_cost" && percentBp >= 10_000) throw new RangeError("a match measured on total project cost must be under 100 percent; 100 percent or more only makes sense as a percent of the grant amount");
   const match = basis === "grant_amount" ? ceilDiv(grantCents * percentBp, 10_000) : ceilDiv(grantCents * percentBp, 10_000 - percentBp);
   return { basis, match_cents: match, total_cents: grantCents + match };
 }
@@ -58,10 +61,12 @@ export function matchReview(m: MatchInput) {
   const reading = (b: MatchBasis) => { const r = matchFor(m.grant_cents, m.percent_bp, b); return { ...r, shortfall_cents: Math.max(0, r.match_cents - counted) }; };
   const none = m.basis === "none" || m.percent_bp === 0;
   // An unconfirmed basis is never resolved by code: both readings stay, and the status says why.
-  const readings = none ? [] : m.basis === "unconfirmed" ? [reading("total_project_cost"), reading("grant_amount")] : [reading(m.basis as MatchBasis)];
+  // At 100 percent or more the total-project-cost reading does not exist, so only the grant reading is shown. The basis is still not confirmed by code.
+  const totalPossible = m.percent_bp < 10_000;
+  const readings = none ? [] : m.basis === "unconfirmed" ? [...(totalPossible ? [reading("total_project_cost")] : []), reading("grant_amount")] : [reading(m.basis as MatchBasis)];
   return {
     status: none ? "no_match_required" as const : m.basis === "unconfirmed" ? "pending_clarification" as const : "determined" as const,
-    grant_cents: m.grant_cents, percent_bp: m.percent_bp, basis: m.basis, readings,
+    grant_cents: m.grant_cents, percent_bp: m.percent_bp, basis: m.basis, readings, total_reading_possible: totalPossible,
     difference_cents: readings.length === 2 ? Math.abs(readings[0]!.match_cents - readings[1]!.match_cents) : 0,
     counted_cents: counted, pending_cents: sum("pending"), excluded_cents: sum("excluded"), lines,
   };
@@ -199,10 +204,39 @@ export function parseIcs(text: string) {
 export type Verdict = "met" | "not_met" | "unknown";
 // What a model assessment is allowed to become. A quote that is not in the guidance proves nothing either way,
 // and "met" needs an evidence record that exists in this workspace.
-export function effectiveVerdict(assessment: Verdict, spanVerified: boolean, evidenceExists: boolean): Verdict {
+// "Not met" needs something that contradicts the rule: an evidence record, or a named profile field that has a value.
+// When the profile is silent there is nothing to contradict it with, so it is "unknown" and goes to the funder as a question.
+export function effectiveVerdict(assessment: Verdict, spanVerified: boolean, support: { evidence: boolean; profile: boolean }): Verdict {
   if (!spanVerified) return "unknown";
-  if (assessment === "met" && !evidenceExists) return "unknown";
+  if (assessment === "met" && !support.evidence) return "unknown";
+  if (assessment === "not_met" && !support.evidence && !support.profile) return "unknown";
   return assessment;
+}
+
+/* ---------- a date as the guidance wrote it, turned into a calendar date by code or refused ---------- */
+
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+const monthNo = (w: string) => { const i = MONTHS.findIndex((m) => m === w || m.slice(0, 3) === w.replace(/\.$/, "")); return i < 0 ? null : i + 1; };
+// Reads "Friday, January 22, 2027", "January 22, 2027", "22 January 2027", "Jan 22 2027" or "2027-01-22". Nothing else.
+// It never guesses a missing day or year, never reads a time, and refuses a weekday that does not match the date.
+export function parseWrittenDate(text: string): { date: string } | { refused: string } {
+  const t = text.trim().toLowerCase().replace(/(\d)(st|nd|rd|th)\b/g, "$1").replace(/\s+/g, " ");
+  if (/\d{1,2}:\d{2}|\b\d{1,2}\s?(a\.?m\.?|p\.?m\.?)\b|\bnoon\b|\bmidnight\b/.test(t)) return { refused: "contains a time; send the date alone" };
+  let weekday: string | null = null, rest = t;
+  const wd = /^([a-z]+)\.?,? (.+)$/.exec(t);
+  if (wd && DAYS.some((d) => d === wd[1] || d.slice(0, 3) === wd[1])) { weekday = DAYS.find((d) => d === wd[1] || d.slice(0, 3) === wd[1])!; rest = wd[2]!; }
+  let y: number, m: number | null, d: number;
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(rest), mdy = /^([a-z]+\.?) (\d{1,2}),? (\d{4})$/.exec(rest), dmy = /^(\d{1,2}) ([a-z]+\.?),? (\d{4})$/.exec(rest);
+  if (iso) [y, m, d] = [+iso[1]!, +iso[2]!, +iso[3]!];
+  else if (mdy) [y, m, d] = [+mdy[3]!, monthNo(mdy[1]!), +mdy[2]!];
+  else if (dmy) [y, m, d] = [+dmy[3]!, monthNo(dmy[2]!), +dmy[1]!];
+  else return { refused: "not a full calendar date (day, month and year)" };
+  if (m == null) return { refused: "month not recognized" };
+  const date = `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  if (!isDateOnly(date)) return { refused: "no such day in the calendar" };
+  if (weekday && DAYS[new Date(toDay(date) * 864e5).getUTCDay()] !== weekday) return { refused: `the weekday does not match: ${fmtDate(date, true)}` };
+  return { date };
 }
 export function eligibility(conditions: { verdict: Verdict }[]) {
   const conflicts = conditions.filter((c) => c.verdict === "not_met").length, unknown = conditions.filter((c) => c.verdict === "unknown").length;

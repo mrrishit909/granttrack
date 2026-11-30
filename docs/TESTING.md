@@ -15,6 +15,7 @@ All suites run on fixtures. No test has an API key, calls the provider or touche
 - `worker/core.test.ts` (copied from bidpilot): the ledger admits only what fits under the cap with ten concurrent reservations, never reserves a run ID twice, holds unknown outcomes; span verification across line wraps, curly quotes and dashes.
 - `worker/rules.test.ts`: match arithmetic, workback, dates, reminders, ICS, the pursue gate, source freshness.
 - `worker/analyze.test.ts`: with `meteredClaude` replaced, a refusal, truncation, unparseable output, schema failure, oversize output, missing key, reached cap and provider error each end the job as failed with nothing stored; the output schema has no money or date keys.
+- `worker/review.test.ts`: a repeated sentence verifies only when one occurrence is pinned down; dates are stored only from a verified quote that code can parse, never with a time; the profile rule for "not met" versus "unknown"; "no match required" without a verified sentence stays unresolved; the prompt states the 800-character quote limit.
 - `worker/timeout.test.ts`: with the SDK replaced by a client that never answers, the job fails at 90 seconds with a next action and the ledger row is `unknown` with its reservation held.
 - `worker/api.test.ts`: the HTTP surface through the real Hono app: sessions, tenancy, roles, limits, review job, decisions, importer, deadline moves, editing, add and delete, exports, pilot interest, indexing headers.
 

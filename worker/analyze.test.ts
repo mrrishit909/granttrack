@@ -61,7 +61,7 @@ describe("live review job", () => {
   it("a valid live result takes the same path as the recording, and the prompt carries guidance, profile and evidence as tagged content", async () => {
     const w = setup();
     await seedDemo(w.db, "w1");
-    outcome.next = { ok: true, data: good, runId: "w1:job-12345678", model: "claude-haiku-5-5", promptVersion: "eligibility-v1", costNano: 1 };
+    outcome.next = { ok: true, data: good, runId: "w1:job-12345678", model: "claude-haiku-5-5", promptVersion: "eligibility-v2", costNano: 1 };
     const job = await w.live("job-12345678");
     expect(job.status).toBe("reviewable");
     expect(JSON.parse(job.result!)).toMatchObject({ conditions: 4, unverified: 1, not_met: 1, run_id: "w1:job-12345678", model: "claude-haiku-5-5" });
@@ -78,11 +78,14 @@ describe("live review job", () => {
     expect(REVIEW_SYSTEM).toContain("Never calculate an amount, a total or a date");
   });
 
-  it("the output schema has no money and no date fields, and the recordings satisfy it", () => {
+  it("the output schema has no money fields and no computed date fields, and the recordings satisfy it", () => {
     const keys = new Set<string>();
     const walk = (o: unknown) => { if (Array.isArray(o)) o.forEach(walk); else if (o && typeof o === "object") for (const [k, v] of Object.entries(o)) { keys.add(k); walk(v); } };
     for (const r of recorded.reviews) { const ex = Extraction.parse(r.extraction); expect(withinBounds(ex)).toBe(true); walk(ex); }
-    expect([...keys].sort()).toEqual(["assessment", "basis", "conditions", "evidence_id", "kind", "match", "percent_as_written", "questions_for_funder", "quote", "rationale", "requirement", "section_no", "topic", "unknowns", "why"]);
-    expect([...keys].filter((k) => /cents|amount|total|date|deadline|due/.test(k))).toEqual([]);
+    expect([...keys].sort()).toEqual(["assessment", "basis", "conditions", "date_as_written", "deadlines", "evidence_id", "item", "kind", "label", "match", "percent_as_written", "profile_field", "question", "questions_for_funder",
+      "quote", "rationale", "required_materials", "requirement", "section_no", "time_as_written", "topic", "unknowns", "why"]);
+    // Nothing holds an amount, and the only date and time fields are copies of the funder's own words.
+    expect([...keys].filter((k) => /cents|amount|total|usd|dollar/.test(k))).toEqual([]);
+    expect([...keys].filter((k) => /date|time|deadline|due/.test(k)).sort()).toEqual(["date_as_written", "deadlines", "time_as_written"]);
   });
 });

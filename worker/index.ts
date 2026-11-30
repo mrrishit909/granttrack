@@ -7,7 +7,7 @@ import { z } from "zod";
 import { d1, newId, readSession, sha256Hex, signSession, type Session } from "./lib";
 import { RECORDED_LABEL, buildDecision, buildExport, exportCsv, exportIcs, feedView, getJob, getPursuit, listMembers, materialsView, opportunityView, planView, recordedFor, refreshSource,
   runJob, savePursuit, seedDemo, todayFor, wipeWorkspace, type DecisionSnapshot, type ExportSnapshot, type Sql } from "./domain";
-import { fmtDate, isDateOnly, nextDeadline } from "./rules";
+import { MAX_MATCH_BP, fmtDate, isDateOnly, nextDeadline } from "./rules";
 
 type Env = { ADMIN_TOKEN?: string; DB: D1Database; ASSETS: { fetch(req: Request | URL | string): Promise<Response> }; SESSION_SECRET?: string; ANTHROPIC_API_KEY?: string; CLAUDE_MODEL?: string };
 type Who = Session & { name: string; time_zone: string; db: Sql };
@@ -231,7 +231,7 @@ app.patch("/api/pursuits/:id", async (c) => {
   const b = await body(c, z.object({
     version: Version,
     grant_requested_cents: z.number().int().min(0).max(100_000_000_000).optional(),
-    match_percent_bp: z.number().int().min(0).max(9999).optional(),
+    match_percent_bp: z.number().int().min(0).max(MAX_MATCH_BP).optional(),
     match_basis: z.enum(["unconfirmed", "none", "total_project_cost", "grant_amount"]).optional(),
     match_basis_note: z.string().trim().min(3).max(200).optional(),
     fit_score: z.number().int().min(0).max(100).nullable().optional(), fit_note: z.string().trim().max(300).nullable().optional(),
@@ -246,6 +246,8 @@ app.patch("/api/pursuits/:id", async (c) => {
   const set = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
   const next = { ...cur, ...set } as typeof cur;
   if (next.match_basis === "unconfirmed" || next.match_basis === "none") next.match_basis_note = null;   // a note belongs to a confirmed basis only
+  if (next.match_basis === "total_project_cost" && next.match_percent_bp >= 10_000)
+    return fail(c, 422, "impossible_basis", "A match measured on total project cost must be under 100 percent. 100 percent or more only makes sense as a percent of the grant amount.");
   const changed = await s.db.run(
     `UPDATE pursuits SET grant_requested_cents = ?, match_percent_bp = ?, match_basis = ?, match_basis_note = ?, fit_score = ?, fit_note = ?, readiness = ?, readiness_note = ?, version = version + 1
      WHERE workspace_id = ? AND external_id = ? AND version = ?`,

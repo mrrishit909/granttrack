@@ -5,8 +5,9 @@ Commission and plan: `~/Projects/five-builds-studio/FIVE-BUILDS.md` (section 4) 
 ## Domain invariants (tests enforce these; do not weaken them)
 
 - An eligibility conflict blocks "pursue" whatever the fit score. `decisionBlocked` in `worker/rules.ts` takes no fit or readiness argument. Eligibility, strategic fit and staff readiness are stored and shown as three separate things.
-- Only code verifies a quote (`worker/spans.ts`, against stored guidance sections). An unverified quote gets verdict `unknown` and is never highlighted. "Met" needs an evidence record that exists.
-- The model never computes money or dates. The output schema has no such fields. Match arithmetic is integer cents in `matchFor`: percent of total project cost is `grant * p / (1 - p)`, percent of grant is `grant * p`, fractions of a cent round up.
+- Only code verifies a quote (`verifyQuote` in `worker/spans.ts`, against stored guidance sections; exactly one occurrence must be pinned down). An unverified quote gets verdict `unknown` and is never highlighted. "Met" needs an evidence record that exists. "Not met" needs an evidence record or a profile field with a value; a silent profile is `unknown` with a question for the funder.
+- The model copies dates as written with their quote; `parseWrittenDate` turns a verified one into a calendar date or refuses. A time is kept only as the funder's words. "No match required" needs a verified quote like any other claim.
+- The model never computes money or dates. The output schema has no such fields. Match arithmetic is integer cents in `matchFor`: percent of total project cost is `grant * p / (1 - p)` and must be under 100 percent, percent of grant is `grant * p` up to 500 percent (1:1 is 100), fractions of a cent round up.
 - An unconfirmed match basis shows both readings and stays `pending_clarification`. Only a reviewer confirms a basis, and must say where the answer came from. A review reading the basis in the guidance is a proposal.
 - A deadline is a calendar date, `YYYY-MM-DD`, in code, API and database (CHECK constraints). It never gains a time. Confirmed versus tentative is a stored field. Reminders derive only from a confirmed deadline, in the workspace time zone (organization profile), and appear in the ICS as VALARM on a confirmed deadline only.
 - Workback tasks are offsets from the deadline. Moving the deadline recomputes every non-fixed task and reports moved, fixed, past and over-capacity counts. Fixed dates never move.
@@ -28,7 +29,7 @@ Commission and plan: `~/Projects/five-builds-studio/FIVE-BUILDS.md` (section 4) 
 ## Source policy
 
 - Migrations: add a new numbered file. Never edit an applied one.
-- `worker/meter.ts` is the only module that may import the Anthropic SDK. `meter.ts`, `lib.ts`, `spans.ts`, `core.test.ts` and `migrations/0001_ledger.sql` are copies from bidpilot@2ff7bc9 (first line names the commit); do not edit them here except to re-copy.
+- `worker/meter.ts` is the only module that may import the Anthropic SDK. `meter.ts`, `lib.ts`, `spans.ts`, `core.test.ts` and `migrations/0001_ledger.sql` are copies from bidpilot@2ff7bc9 (first line names the commit); do not edit them here except to re-copy. One noted exception: `spans.ts` has a local addition at its end (`occurrences`, `verifyQuote`), marked under the copied-from line; keep it when re-copying.
 - No ORM, state library, UI kit or CSS framework. Plain CSS with the brief's tokens; the paper is cream.
 - Fixtures are generated: edit `scripts/build-fixture.mjs`, run `npm run fixture`, commit the script and both outputs.
 - The characters U+2014 and U+2015 must not appear anywhere (files, copy, commits).
