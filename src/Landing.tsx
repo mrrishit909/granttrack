@@ -18,7 +18,7 @@ export function Landing() {
       <div className="lead">
         <figure className="notice" aria-label="Sample funding notice">
           <p className="illus">Funding notice (fictional sample)</p>
-          <h2>{notice.title}</h2>
+          <p className="notice-title">{notice.title}</p>
           <dl>
             <dt>Funder</dt><dd>{funder.name}</dd>
             <dt>Grant</dt><dd>{notice.award_text}</dd>
@@ -38,6 +38,7 @@ export function Landing() {
       </div>
       <div className="land-agenda agenda">
         <p className="ag-dl confirmed">{fmtDate(plan.deadline, true)}: funder deadline<span>Confirmed, date only. {plan.counts.total} dated steps worked back from it, {plan.counts.unowned} with no owner.</span></p>
+        <h2 className="sr">The first dates in the plan</h2>
         <Agenda plan={plan} lanes={lanes} limit={6} />
         <p className="small quiet">First six dates of {plan.counts.total + 1}. The full agenda is in the sample season.</p>
       </div>

@@ -46,12 +46,24 @@ Open http://localhost:8791, follow "Move the deadline and see what shifts", and 
 | Role checks, optimistic concurrency, audit log, immutable decision and export snapshots | Real, in `worker/`, stored in D1. |
 | Claude API call | Written, not exercised. `worker/meter.ts` is the only module that calls the SDK. It runs only for a pilot workspace with `ANTHROPIC_API_KEY` set. No call has been made and nothing has been spent. Tests replace `meteredClaude` to check that refusal, truncation, malformed output, a missing key and a provider error all fail the job. |
 | Grants.gov | Not called. The importer seam (`importOpportunityVersion`, keyed by external ID and version) is exercised by the bundled snapshot. The Grants.gov source row shows a failed-refresh state. Endpoint terms and limits were not verifiable on 2026-11-29 (see the coordinator's research log). |
-| Editing | Tasks (owner, hours, offset or fixed date), checklist items (name, status), match lines (amount and the three checks) and the organization profile, all with version checks and audit. Feed items can be saved, dismissed and restored. Adding or deleting tasks, materials, match lines or evidence records is not built. |
+| Editing | Tasks, checklist items and match lines can be added, edited and deleted; the organization profile can be edited. All with version checks and audit. Feed items can be saved, dismissed and restored. Evidence records cannot be added or edited. |
 | Pricing | `/pricing` states a price hypothesis (not on sale) and has a pilot-interest form with consent, stored privately in D1. |
-| CI | `.github/workflows/ci.yml`: typecheck, unit tests, build, Chromium e2e. Fixtures only, no secrets. Not yet run on GitHub: nothing has been pushed. |
-| Pilot sign-in, uploads, share links, deployment | Not built. |
+| CI | `.github/workflows/ci.yml`: typecheck, unit tests, build, Chromium e2e. Fixtures only, no secrets. |
+| Pilot sign-in, uploads, share links | Not built. |
+| Deployment | `scripts/deploy.sh` and `docs/DEPLOYMENT.md` are written. Nothing is deployed and the script has not been run. |
 
 To enable live mode later: create a pilot workspace and sign-in path, set `ANTHROPIC_API_KEY` and `SESSION_SECRET` with `wrangler secret put`, confirm the model IDs and prices in `worker/meter.ts`, and run one smoke call inside the 2 USD smoke budget. The public demo stays recorded either way.
+
+## Walkthrough, examples and the Claude Code skill
+
+- **Walkthrough:** `/walkthrough` in the app, or open `walkthrough/standalone.html` from disk (one file, no network requests). `walkthrough/ARTIFACT_PROMPT.md` holds a prompt that recreates it as a Claude.ai Artifact; the Artifact itself has not been created.
+- **Example output:** `examples/riverbend-checklist.csv`, `riverbend-calendar.ics`, `riverbend-export-snapshot.json` and `riverbend-decision-record.json` are what the demo script produces (`node scripts/make-example.mjs` against a local server).
+- **Skill:** `.claude/skills/check-grant-match/` teaches Claude Code to quote a match rule verbatim, classify its basis, and compute the match in exact cents with a small script. It needs no API key. In this repository it is available as `/check-grant-match`; try `/check-grant-match examples/match-check-input.md` and compare with `examples/match-check-expected.md`.
+- **As a plugin:** the repository carries `.claude-plugin/plugin.json`. To use the skill elsewhere, clone this repository and either start Claude Code with `claude --plugin-dir /path/to/granttrack`, or copy the folder `.claude/skills/check-grant-match` into your own project's `.claude/skills/`. There is no marketplace listing. Plugin loading has not been verified in a clean profile; copying the folder is the route that needs nothing else.
+
+## More documentation
+
+`docs/ARCHITECTURE.md`, `docs/DATA_SOURCES.md`, `docs/TESTING.md`, `docs/LIMITATIONS.md`, `docs/DEPLOYMENT.md`, `docs/VISUAL_DESIGN.md`, `docs/MOTION_SYSTEM.md`, `docs/API.md`, `CASE_STUDY.md`, `evidence/lighthouse.md`, `evidence/scale.md`.
 
 ## Layout
 

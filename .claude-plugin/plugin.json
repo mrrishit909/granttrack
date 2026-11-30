@@ -1,0 +1,6 @@
+{
+  "name": "granttrack",
+  "description": "Check a grant's matching-fund rule: quote it verbatim, say whether the basis is total project cost, grant amount or ambiguous, and compute the match in exact cents.",
+  "version": "0.1.0",
+  "skills": "./.claude/skills"
+}

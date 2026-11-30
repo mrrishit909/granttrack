@@ -35,6 +35,9 @@ Commission and plan: `~/Projects/five-builds-studio/FIVE-BUILDS.md` (section 4) 
 - No invented customers, logos, testimonials or performance numbers. All sample data stays visibly fictional.
 - No request to Grants.gov or any third party at runtime.
 
+- `walkthrough/standalone.html` is generated: edit `scripts/build-walkthrough.mjs` and rerun it. `examples/riverbend-*` come from `scripts/make-example.mjs`.
+- Do not push. The orchestrator pushes after review. Commit with the repository's configured no-reply identity only.
+
 ## Budget boundary
 
 - Hard cap for this product: 35 USD, in `migrations/0001_ledger.sql`. Smoke stage 2 USD. Nothing has been spent.

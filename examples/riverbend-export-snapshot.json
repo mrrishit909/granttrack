@@ -1,0 +1,365 @@
+{
+ "label": "Synthetic sample: every organization, person and figure is fictional.",
+ "opportunity": {
+  "id": "RCF-YCF-2027",
+  "version": 3,
+  "title": "Youth Creative Futures Fund, 2027 cycle",
+  "funder": "Riverbend Community Foundation",
+  "amendment_label": "Amendment 2"
+ },
+ "deadline": {
+  "date": "2027-01-15",
+  "status": "confirmed",
+  "baseline_date": "2027-01-22",
+  "note": "Date only, no time published"
+ },
+ "prepared_for": "Lanternworks Youth Print & Mural Studio",
+ "created_by": "Ngozi Okafor-Bell",
+ "created_at": "2026-11-30T00:00:00.000Z",
+ "today": "2026-12-09",
+ "counts": {
+  "total": 33,
+  "moved": 29,
+  "fixed": 4,
+  "past": 5,
+  "over": 8,
+  "after": 0,
+  "unowned": 3
+ },
+ "summary": {
+  "materials": 10,
+  "in_hand": 2,
+  "without_owner": 2,
+  "events": 34,
+  "tentative_events": 1
+ },
+ "checklist": [
+  {
+   "id": "M-01",
+   "kind": "letter",
+   "title": "Letter of support: Harlow County Public Schools, Office of Arts Education and Community Partnerships",
+   "status": "Requested",
+   "owner": "Mateus Villanueva-Reyes",
+   "due_date": "2026-12-08",
+   "date_status": "Confirmed",
+   "flags": [
+    "In the past"
+   ],
+   "evidence": null
+  },
+  {
+   "id": "M-02",
+   "kind": "letter",
+   "title": "Letter of support: Eastgate Tenants' Association",
+   "status": "Missing",
+   "owner": "Mateus Villanueva-Reyes",
+   "due_date": "2026-12-09",
+   "date_status": "Confirmed",
+   "flags": [],
+   "evidence": null
+  },
+  {
+   "id": "M-03",
+   "kind": "budget",
+   "title": "Program budget with budget narrative",
+   "status": "Drafting",
+   "owner": "Mateus Villanueva-Reyes",
+   "due_date": "2026-12-11",
+   "date_status": "Confirmed",
+   "flags": [],
+   "evidence": null
+  },
+  {
+   "id": "M-04",
+   "kind": "budget evidence",
+   "title": "In-kind studio rent valuation, signed by the landlord",
+   "status": "Missing",
+   "owner": null,
+   "due_date": "2026-12-15",
+   "date_status": "Confirmed",
+   "flags": [],
+   "evidence": null
+  },
+  {
+   "id": "M-05",
+   "kind": "attachment",
+   "title": "IRS determination letter and most recent Form 990",
+   "status": "In hand",
+   "owner": "Mateus Villanueva-Reyes",
+   "due_date": "2026-12-16",
+   "date_status": "Confirmed",
+   "flags": [],
+   "evidence": "IRS determination letter, 2014"
+  },
+  {
+   "id": "M-06",
+   "kind": "attachment",
+   "title": "Youth artwork photos with signed media releases",
+   "status": "Missing",
+   "owner": null,
+   "due_date": "2026-12-31",
+   "date_status": "Confirmed",
+   "flags": [],
+   "evidence": null
+  },
+  {
+   "id": "M-07",
+   "kind": "attachment",
+   "title": "Board roster with affiliations",
+   "status": "Missing",
+   "owner": "Mateus Villanueva-Reyes",
+   "due_date": "2027-01-01",
+   "date_status": "Confirmed",
+   "flags": [
+    "Over-capacity week"
+   ],
+   "evidence": null
+  },
+  {
+   "id": "M-08",
+   "kind": "narrative",
+   "title": "Narrative, six pages at most",
+   "status": "Drafting",
+   "owner": "Ngozi Okafor-Bell",
+   "due_date": "2027-01-04",
+   "date_status": "Confirmed",
+   "flags": [],
+   "evidence": null
+  },
+  {
+   "id": "M-09",
+   "kind": "letter",
+   "title": "Match commitment letter, signed by the board chair",
+   "status": "Drafting",
+   "owner": "Ngozi Okafor-Bell",
+   "due_date": "2027-01-05",
+   "date_status": "Confirmed",
+   "flags": [],
+   "evidence": null
+  },
+  {
+   "id": "M-10",
+   "kind": "attachment",
+   "title": "Audited financial statements, FY2025",
+   "status": "In hand",
+   "owner": "Mateus Villanueva-Reyes",
+   "due_date": "2027-01-08",
+   "date_status": "Confirmed",
+   "flags": [
+    "Over-capacity week"
+   ],
+   "evidence": "Audited financial statements, FY2025"
+  }
+ ],
+ "events": [
+  {
+   "uid": "RCF-YCF-2027-deadline@granttrack",
+   "date": "2027-01-15",
+   "status": "confirmed",
+   "summary": "Funder deadline (Confirmed): Riverbend Community Foundation, Youth Creative Futures Fund, 2027 cycle",
+   "description": "Date only. The funder published no time, so none is given here.",
+   "alarm_days_before": [
+    7,
+    1
+   ]
+  },
+  {
+   "uid": "RCF-YCF-2027-T-01@granttrack",
+   "date": "2026-12-02",
+   "status": "confirmed",
+   "summary": "Read full guidance and the 3 Dec amendment notice (Confirmed, Ngozi Okafor-Bell)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-02@granttrack",
+   "date": "2026-12-03",
+   "status": "confirmed",
+   "summary": "Email program officer: is the 20% match on total project cost or on the grant amount? (Confirmed, Ngozi Okafor-Bell)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-03@granttrack",
+   "date": "2026-12-04",
+   "status": "confirmed",
+   "summary": "Pull 2025-26 enrollment and attendance by site (Confirmed, Mateus Villanueva-Reyes)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-04@granttrack",
+   "date": "2026-12-07",
+   "status": "confirmed",
+   "summary": "Record pursue or pass decision with Mateus (Confirmed, Ngozi Okafor-Bell)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-05@granttrack",
+   "date": "2026-12-08",
+   "status": "confirmed",
+   "summary": "Request letter of support: Harlow County Public Schools, Office of Arts Education and Community Partnerships (Confirmed, Mateus Villanueva-Reyes)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-06@granttrack",
+   "date": "2026-12-09",
+   "status": "confirmed",
+   "summary": "Request letter of support: Eastgate Tenants' Association (Confirmed, Mateus Villanueva-Reyes)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-07@granttrack",
+   "date": "2026-12-10",
+   "status": "confirmed",
+   "summary": "Outline narrative against the five scoring criteria (Confirmed, Ngozi Okafor-Bell)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-08@granttrack",
+   "date": "2026-12-11",
+   "status": "confirmed",
+   "summary": "Draft program budget, Saturday Print Studio expansion (Confirmed, Mateus Villanueva-Reyes)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-09@granttrack",
+   "date": "2026-12-14",
+   "status": "confirmed",
+   "summary": "List match sources and the evidence each one needs (Confirmed, Ngozi Okafor-Bell)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-30@granttrack",
+   "date": "2026-12-15",
+   "status": "confirmed",
+   "summary": "Board meeting: vote on match commitment (Confirmed, Ngozi Okafor-Bell)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-10@granttrack",
+   "date": "2026-12-15",
+   "status": "confirmed",
+   "summary": "Confirm in-kind studio rent valuation with landlord (Confirmed, no owner)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-11@granttrack",
+   "date": "2026-12-16",
+   "status": "confirmed",
+   "summary": "IRS determination letter and most recent Form 990 as PDF (Confirmed, Mateus Villanueva-Reyes)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-12@granttrack",
+   "date": "2026-12-28",
+   "status": "confirmed",
+   "summary": "Draft need statement and program description (Confirmed, Ngozi Okafor-Bell)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-13@granttrack",
+   "date": "2026-12-29",
+   "status": "confirmed",
+   "summary": "Budget narrative, first pass (Confirmed, Mateus Villanueva-Reyes)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-14@granttrack",
+   "date": "2026-12-30",
+   "status": "confirmed",
+   "summary": "Draft evaluation plan and outcomes table (Confirmed, Ngozi Okafor-Bell)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-15@granttrack",
+   "date": "2026-12-31",
+   "status": "confirmed",
+   "summary": "Collect youth artwork photos with signed media releases (Confirmed, no owner)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-16@granttrack",
+   "date": "2027-01-01",
+   "status": "confirmed",
+   "summary": "Board roster with affiliations (Confirmed, Mateus Villanueva-Reyes)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-17@granttrack",
+   "date": "2027-01-04",
+   "status": "confirmed",
+   "summary": "Full narrative draft to Mateus for review (Confirmed, Ngozi Okafor-Bell)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-18@granttrack",
+   "date": "2027-01-05",
+   "status": "confirmed",
+   "summary": "Review narrative and mark gaps (Confirmed, Mateus Villanueva-Reyes)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-19@granttrack",
+   "date": "2027-01-05",
+   "status": "confirmed",
+   "summary": "Draft match commitment letter for board chair signature (Confirmed, Ngozi Okafor-Bell)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-20@granttrack",
+   "date": "2027-01-06",
+   "status": "confirmed",
+   "summary": "Reconcile budget to the numbers in the narrative (Confirmed, Mateus Villanueva-Reyes)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-21@granttrack",
+   "date": "2027-01-07",
+   "status": "confirmed",
+   "summary": "Chase outstanding letters of support (Confirmed, no owner)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-31@granttrack",
+   "date": "2027-01-08",
+   "status": "confirmed",
+   "summary": "Winter Showcase install, Eastgate Branch Library (Confirmed, Mateus Villanueva-Reyes)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-22@granttrack",
+   "date": "2027-01-08",
+   "status": "confirmed",
+   "summary": "Revise narrative from review (Confirmed, Ngozi Okafor-Bell)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-23@granttrack",
+   "date": "2027-01-08",
+   "status": "confirmed",
+   "summary": "Audited financial statements FY2025, upload-ready PDF (Confirmed, Mateus Villanueva-Reyes)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-24@granttrack",
+   "date": "2027-01-11",
+   "status": "confirmed",
+   "summary": "Final read-through, both staff (Confirmed, Ngozi Okafor-Bell)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-25@granttrack",
+   "date": "2027-01-11",
+   "status": "confirmed",
+   "summary": "Portal: create application and enter organization details (Confirmed, Mateus Villanueva-Reyes)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-26@granttrack",
+   "date": "2027-01-12",
+   "status": "confirmed",
+   "summary": "Upload attachments, check file names and size limits (Confirmed, Mateus Villanueva-Reyes)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-32@granttrack",
+   "date": "2027-01-12",
+   "status": "tentative",
+   "summary": "Funder applicant webinar (date estimated from last cycle) (Tentative, Ngozi Okafor-Bell)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-27@granttrack",
+   "date": "2027-01-13",
+   "status": "confirmed",
+   "summary": "Executive director sign-off (Confirmed, Ngozi Okafor-Bell)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-28@granttrack",
+   "date": "2027-01-14",
+   "status": "confirmed",
+   "summary": "Submit one day early (Confirmed, Ngozi Okafor-Bell)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-29@granttrack",
+   "date": "2027-01-18",
+   "status": "confirmed",
+   "summary": "File confirmation receipt and submitted PDF (Confirmed, Mateus Villanueva-Reyes)"
+  },
+  {
+   "uid": "RCF-YCF-2027-T-33@granttrack",
+   "date": "2027-01-19",
+   "status": "confirmed",
+   "summary": "Payroll and month-end close (Confirmed, Mateus Villanueva-Reyes)"
+  }
+ ]
+}

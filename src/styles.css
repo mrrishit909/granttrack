@@ -131,7 +131,7 @@ button.chip:hover{background:var(--wash)}
 /* landing */
 .lead{display:grid;grid-template-columns:repeat(12,1fr);gap:0 24px;padding:20px 0 16px;align-items:end}
 .notice{grid-column:1/5;background:var(--white);border:2px solid var(--ink);border-radius:3px;padding:14px 16px;box-shadow:6px 6px 0 var(--wash)}
-.notice h2{font:400 20px/24px var(--serif);margin:2px 0 8px}
+.notice-title{font:400 20px/24px var(--serif);margin:2px 0 8px}
 .notice dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:14px;line-height:22px}
 .notice dt{color:var(--quiet)}
 .notice .dl-tag{display:inline-block;background:var(--marigold);padding:0 6px;border-radius:3px;font-weight:600}
@@ -338,7 +338,6 @@ dialog{max-height:calc(100dvh - 24px);overflow:auto}
 @media (min-width:1024px){
   /* Notices: the feed stays beside the notice being read. */
   .panes{display:grid;grid-template-columns:minmax(300px,380px) minmax(0,1fr);gap:0 40px;align-items:start}
-  .pane-list{position:sticky;top:0;max-height:100vh;overflow:auto;padding-right:4px}
   .pane-list .feed{grid-template-columns:1fr;gap:12px}
   .pane-list .sources li{grid-template-columns:1fr auto}.pane-list .sources li>.small{grid-column:1/-1;grid-row:2}.pane-list .sources li>[role=status]{grid-column:1/-1}
   .pane-detail .sections{max-width:68ch}
@@ -347,6 +346,7 @@ dialog{max-height:calc(100dvh - 24px);overflow:auto}
 .walk-agenda{max-height:520px;overflow:auto;margin-top:12px;padding:0 12px 12px;border:1px solid var(--line);border-radius:3px;background:var(--white)}
 .walk-readings{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0 24px;max-width:760px}
 .walk section>p{max-width:68ch;margin-top:8px}
+.page .agenda section{margin:0;padding:0;border:0}
 .chip .status{white-space:nowrap}
 @media (max-width:1279px){
   /* Narrower week columns: tighter chips so the status word stays on one line. */
@@ -432,4 +432,12 @@ dialog{max-height:calc(100dvh - 24px);overflow:auto}
   .page{padding:0}
   .list tr{break-inside:avoid}
   .list thead{display:table-header-group}
+}
+@media (max-width:340px){
+  .top nav a{padding:0 3px;font-size:12.5px}.top nav{margin:0 -3px}
+}
+/* A short window (a phone on its side, or 200% zoom on a laptop): the deadline bar stops being fixed so it cannot cover the agenda. */
+@media (max-width:767px) and (max-height:560px){
+  body[data-view=season]{padding-bottom:0}
+  .dl{position:static;margin:8px -16px 0;box-shadow:none;border-width:2px 0}
 }

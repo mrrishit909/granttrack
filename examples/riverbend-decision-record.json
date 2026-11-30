@@ -1,0 +1,114 @@
+{
+ "opportunity": {
+  "id": "RCF-YCF-2027",
+  "version": 3,
+  "title": "Youth Creative Futures Fund, 2027 cycle",
+  "funder": "Riverbend Community Foundation",
+  "amendment_label": "Amendment 2"
+ },
+ "decision": "pursue",
+ "reason": null,
+ "decided_by": "Ngozi Okafor-Bell",
+ "decided_at": "2026-11-30T00:00:00.000Z",
+ "eligibility": {
+  "state": "unresolved",
+  "conflicts": 0,
+  "unknown": 1,
+  "reviewed_version": 3,
+  "review_stale": false,
+  "conditions": [
+   {
+    "kind": "entity_type",
+    "requirement": "The applicant is a 501(c)(3) public charity.",
+    "quote": "Applicants must be 501(c)(3) public charities.",
+    "passage_verified": true,
+    "verdict": "met",
+    "evidence": "IRS determination letter, 2014",
+    "rationale": "The determination letter shows public charity status."
+   },
+   {
+    "kind": "geography",
+    "requirement": "The program serves youth who live in Harlow County or Pell County.",
+    "quote": "Programs must serve youth residing in Harlow County or Pell County.",
+    "passage_verified": true,
+    "verdict": "met",
+    "evidence": "Program site list, 2026",
+    "rationale": "All three program sites are in Harlow County."
+   },
+   {
+    "kind": "population",
+    "requirement": "Participants are aged 11 to 18 at enrollment.",
+    "quote": "Participants must be aged 11 to 18 at enrollment.",
+    "passage_verified": true,
+    "verdict": "met",
+    "evidence": "Enrollment records, 2025-26",
+    "rationale": "Enrollment records show ages 12 to 18."
+   },
+   {
+    "kind": "match",
+    "requirement": "The applicant provides a 20% match.",
+    "quote": "A match equal to 20% of total project cost is required.",
+    "passage_verified": true,
+    "verdict": "unknown",
+    "evidence": null,
+    "rationale": "The basis is now stated. No match commitment is in the evidence supplied yet."
+   }
+  ]
+ },
+ "strategic_fit": {
+  "score": 74,
+  "note": "Core program, existing sites, a funder we have not worked with.",
+  "applied": true
+ },
+ "staff_readiness": {
+  "level": "stretched",
+  "note": "Two staff, and the office closes for two weeks inside the window.",
+  "plan": {
+   "total": 33,
+   "moved": 29,
+   "fixed": 4,
+   "past": 5,
+   "over": 8,
+   "after": 0,
+   "unowned": 3
+  }
+ },
+ "match": {
+  "status": "determined",
+  "grant_cents": 8000000,
+  "percent_bp": 2000,
+  "basis": "total_project_cost",
+  "basis_note": "Guidance v3, section 3",
+  "readings": [
+   {
+    "basis": "total_project_cost",
+    "match_cents": 2000000,
+    "total_cents": 10000000,
+    "shortfall_cents": 1100000
+   }
+  ],
+  "counted_cents": 900000,
+  "pending_cents": 1200000,
+  "excluded_cents": 500000
+ },
+ "deadline": {
+  "date": "2027-01-15",
+  "status": "confirmed"
+ },
+ "unknowns": [
+  {
+   "topic": "Webinar date",
+   "why": "Section 5 says an applicant webinar will be announced and gives no date."
+  }
+ ],
+ "questions_for_funder": [
+  "When is the applicant webinar?"
+ ],
+ "review": {
+  "run_id": "recorded:example-review-v3",
+  "model": "recorded-fixture",
+  "prompt_version": "eligibility-v1",
+  "mode": "recorded",
+  "label": "Recorded example, not a live analysis"
+ }
+}
