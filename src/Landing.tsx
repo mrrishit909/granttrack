@@ -46,7 +46,7 @@ export function Landing() {
         <div><h2>Match, read both ways</h2><p>20% of total project cost and 20% of the grant are different sums. When guidance does not say which, both stay on screen until the funder answers.</p></div>
         <div><h2>Dates that say what they are</h2><p>Confirmed dates carry a solid border and the word. Tentative dates carry a dashed border and the word. A date-only deadline is never given a time.</p></div>
       </div>
-      <p className="foot illus">Planned price, not yet on sale: $49 per month per team, one opportunity free. Lanternworks, Riverbend and Three Counties are invented for this sample.</p>
+      <p className="foot illus">Planned price, not yet on sale: $49 per month per team, one opportunity free. <Link to="/pricing">See the price hypothesis and the pilot offer</Link>. Lanternworks, Riverbend and Three Counties are invented for this sample.</p>
     </section>
   );
 }

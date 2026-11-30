@@ -52,16 +52,16 @@ export function useMedia(q: string): boolean {
 export const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join(""));
 
 export type Member = { id: string; display_name: string; title: string; role: "owner" | "reviewer" | "reader"; plans_work: boolean };
-export type SessionInfo = { workspace: { id: string; kind: string; name: string; expires_at: string | null; today: string; today_is_sample: boolean };
-  member: { id: string; display_name: string; role: Member["role"]; time_zone: string }; members: Member[]; analysis_mode: "recorded" | "live"; recorded_label: string };
+export type SessionInfo = { workspace: { id: string; kind: string; name: string; expires_at: string | null; today: string; today_is_sample: boolean; time_zone: string };
+  member: { id: string; display_name: string; role: Member["role"] }; members: Member[]; analysis_mode: "recorded" | "live"; recorded_label: string };
 export type Source = { source: string; last_ok_at: string | null; last_attempt_at: string | null; last_error: string | null; state: "fresh" | "stale" | "failed" | "never"; age_days: number | null };
 export type FeedItem = { external_id: string; version: number; version_count: number; title: string; funder_name: string; award_text: string | null; amendment_label: string | null; posted_date: string | null;
-  deadline_date: string | null; deadline_status: "confirmed" | "tentative"; deadline_note: string | null; eligible_entities: string | null; geography: string | null; decision: string | null; reviewed_version: number | null };
+  deadline_date: string | null; deadline_status: "confirmed" | "tentative"; deadline_note: string | null; eligible_entities: string | null; geography: string | null; decision: string | null; reviewed_version: number | null; saved: boolean; dismissed: boolean };
 export type Feed = { today: string; opportunities: FeedItem[]; sources: Source[] };
 export type ExportRow = { id: string; external_id: string; opp_version: number; created_at: string; created_by: string; title: string; deadline: { date: string; status: "confirmed" | "tentative" };
   summary: { materials: number; in_hand: number; without_owner: number; events: number; tentative_events: number } };
 export type MaterialsView = { external_id: string; title: string; funder: string; deadline: { date: string; confirmed: boolean };
-  materials: { id: string; kind: string; title: string; status: string; status_words: string; evidence: string | null; task_id: string; task_version: number; owner_id: string | null; owner: string | null;
+  materials: { id: string; version: number; kind: string; title: string; status: string; status_words: string; evidence: string | null; task_id: string; task_version: number; owner_id: string | null; owner: string | null;
     due_date: string; was_date: string | null; date_status: "confirmed" | "tentative"; flags: string[] }[] };
 
 export const Word = { confirmed: "Confirmed", tentative: "Tentative" } as const;

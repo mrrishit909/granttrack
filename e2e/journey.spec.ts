@@ -72,7 +72,9 @@ test("demo journey: geography conflict, match read both ways, missing letter ass
   // An amendment arrives through the importer. The plan is not changed for you.
   await expect(page.locator("[data-amendment]")).toHaveCount(0);
   await page.getByRole("button", { name: "Check for updates" }).click();
-  await expect(page.locator("[data-note]")).toContainText("1 new notice version imported: Amendment 2.");
+  await expect(page.locator("[data-status]")).toContainText("1 new notice version imported: Amendment 2.");
+  await page.getByRole("button", { name: "Dismiss this notice" }).click();
+  await expect(page.locator("[data-status]")).toHaveCount(0);
   await expect(page.locator("[data-amendment]")).toContainText("Amendment 2, posted Wed 9 Dec 2026, moves the funder deadline to Fri 15 Jan 2027 Confirmed. Your plan still works back from Fri 22 Jan 2027.");
   await expect(col(page, A).locator("[data-stale]")).toContainText("Reviewed against notice v2. The notice is now v3");
   await expect(col(page, A).getByRole("radio", { name: "Pursue" })).toBeDisabled();
@@ -101,7 +103,7 @@ test("demo journey: geography conflict, match read both ways, missing letter ass
   await expect(page.locator(".remind")).toContainText("No reminders while the deadline is tentative.");
   await page.getByRole("button", { name: "Back to published date" }).click();
   await expect(page.locator(".dl legend")).toContainText("Fri 15 Jan 2027 Confirmed");
-  await expect(page.locator(".remind")).toContainText("Reminders for Ngozi Okafor-Bell (America/Chicago): Fri 8 Jan at 09:00, Thu 14 Jan at 09:00.");
+  await expect(page.locator(".remind")).toContainText("Reminders (America/Chicago, the workspace time zone): Fri 8 Jan at 09:00, Thu 14 Jan at 09:00.");
 
   // Refresh midway: everything is stored, nothing lives only in the page.
   await page.reload();
@@ -133,7 +135,7 @@ test("demo journey: geography conflict, match read both ways, missing letter ass
   await page.getByRole("link", { name: "Checklist", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Materials checklist");
   await expect(page.locator("tbody tr")).toHaveCount(10);
-  await expect(page.locator("tr", { hasText: "Letter of support: Eastgate Tenants' Association" }).getByRole("combobox")).toHaveValue("M");
+  await expect(page.getByLabel("Owner for Letter of support: Eastgate Tenants' Association")).toHaveValue("M");
   await expect(page.getByText("No exports yet.")).toBeVisible();
   await page.getByRole("button", { name: "Create export" }).click();
   await expect(page.locator("[data-export]")).toHaveCount(1);
@@ -193,7 +195,11 @@ test("acceptance: a fit score cannot erase an eligibility conflict", async ({ pa
   await expect(col(page, B).locator(".opp-msg")).toContainText("Decision recorded: pass.");
   await page.getByRole("link", { name: "Records", exact: true }).click();
   const rec = page.locator("[data-record]").first();
-  await expect(rec.getByRole("heading")).toHaveText("Pass Neighborhood Studios Grant");
+  await expect(rec.locator("h2")).toHaveText("Pass Neighborhood Studios Grant");
+  await expect(rec.getByRole("region", { name: "Strategic fit" })).toContainText("100 of 100, not applied");
+  await expect(rec.getByRole("region", { name: "Staff readiness" })).toContainText("Ready");
+  await expect(rec).toContainText("Decided by Ngozi Okafor-Bell");
+  await expect(rec).toContainText("Made against notice v1");
   await expect(rec).toContainText("Not eligible");
   await expect(rec).toContainText("100 of 100, not applied: an eligibility rule was not met.");
   await expect(rec).toContainText("Recorded example, not a live analysis");
@@ -268,6 +274,33 @@ test("phone: agenda by default, compact deadline bar in thumb reach, bottom shee
   await expect(page.locator(".agenda")).toBeVisible();
   await expect(page.locator(".cal")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Agenda" })).toHaveAttribute("aria-pressed", "true");
+  // First viewport: at least three whole agenda items sit between the header and the deadline bar, before any scrolling.
+  const visibleItems = async () => {
+    const top = (await page.locator("fieldset.dl").boundingBox())!.y;
+    let n = 0;
+    for (const c of await page.locator(".agenda .chip").all()) { const b = await c.boundingBox(); if (b && b.y >= 0 && b.y + b.height <= top) n++; }
+    return n;
+  };
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  expect(await visibleItems()).toBeGreaterThanOrEqual(3);
+  // The sample bar is one line; the actor switch and reset are behind a menu.
+  expect((await page.locator(".sample").boundingBox())!.height).toBeLessThanOrEqual(56);
+  await expect(page.getByLabel("Acting as")).toBeHidden();
+  await page.locator(".menu summary").click();
+  await expect(page.getByLabel("Acting as")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Reset sample" })).toBeVisible();
+  await page.locator(".menu summary").click();
+  // Sync state and import results share one line, and it can be dismissed.
+  await expect(page.locator("[data-status]")).toHaveText("Snapshot synced Thu 3 Dec 2026, 6 days ago.Dismiss this notice");
+  await page.getByRole("button", { name: "Check for updates" }).click();
+  await expect(page.locator("[data-status]")).toContainText("1 new notice version imported: Amendment 2.");
+  await expect(page.locator("[data-status]")).toHaveCount(1);
+  await page.getByRole("button", { name: "Dismiss this notice" }).click();
+  await expect(page.locator("[data-status]")).toHaveCount(0);
+  await page.locator(".menu summary").click();
+  await page.getByRole("button", { name: "Reset sample" }).click();
+  await expect(page.locator("[data-amendment]")).toHaveCount(0);
+  await expect(page.locator("[data-status]")).toContainText("6 days ago");
   // The bar is fixed at the bottom and far shorter than the 170 px the review rejected.
   const bar = page.locator("fieldset.dl");
   const box = (await bar.boundingBox())!;
@@ -307,7 +340,7 @@ test("phone: agenda by default, compact deadline bar in thumb reach, bottom shee
   await expect(page.getByRole("region", { name: "Ten-week calendar" })).toBeVisible();
   for (const [w, h] of [[390, 844], [360, 740]] as const) {
     await page.setViewportSize({ width: w, height: h });
-    for (const p of ["/", "/season", "/notices", "/checklist", "/records"]) {
+    for (const p of ["/", "/season", "/notices", "/checklist", "/records", "/organization", "/pricing"]) {
       await page.goto(p);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${p} at ${w}`).toBeLessThanOrEqual(0);
@@ -354,7 +387,7 @@ test("notices: failed refresh is visible, the guidance viewer marks only verifie
   await expect(page.locator(".sections mark").first()).toHaveText("Applicants must be 501(c)(3) public charities.");
   await page.locator('[data-source="synthetic"]').getByRole("button", { name: "Check for updates" }).click();
   await expect(page.locator('[data-source="synthetic"]')).toContainText("Fresh. Last synced Wed 9 Dec 2026, today.");
-  await expect(page.locator(".feed li").first()).toContainText("Notice v3 (Amendment 2), 3 versions kept. Review is stale: made on v2.");
+  await expect(page.locator(".feed li").first()).toContainText("Notice v3 (Amendment 2), 3 versions kept. Saved. Review is stale: made on v2.");
   await expect(page.locator(".sections mark")).toHaveCount(0);   // v3 has no review yet, so nothing is marked
   await page.getByLabel("Version").selectOption("2");
   await expect(page.getByText("You are reading a superseded version.")).toBeVisible();
@@ -395,7 +428,7 @@ test("axe finds no WCAG A or AA violations on the main screens", async ({ page }
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Create export" }).click();
   await expect(page.locator("[data-export]")).toHaveCount(1);
-  for (const p of ["notices", "checklist", "records"]) {
+  for (const p of ["notices", "checklist", "records", "organization"]) {
     await page.getByRole("link", { name: p[0]!.toUpperCase() + p.slice(1), exact: true }).click();
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await expect(page.locator("main [aria-busy]")).toHaveCount(0);
@@ -405,8 +438,164 @@ test("axe finds no WCAG A or AA violations on the main screens", async ({ page }
   await page.getByRole("link", { name: "Open printable checklist" }).click();
   await expect(page.locator("tbody tr")).toHaveCount(10);
   await scan("printable checklist");
+  await page.goto("/pricing");
+  await scan("pricing");
+  await page.goto("/records");
+  await expect(page.locator("main [aria-busy]")).toHaveCount(0);
+  await scan("records, empty");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/season");
   await expect(page.locator(".agenda")).toBeVisible();
-  await scan("season, phone");
+  await page.locator(".menu summary").click();
+  await scan("season, phone, sample menu open");
+  await page.locator(".menu summary").click();
+  await page.getByRole("button", { name: /Read full guidance/ }).click();
+  await scan("task sheet, phone");
+});
+
+test("editing: the missing letter is assigned from the checklist, and tasks, checklist items and match lines can be changed", async ({ page }) => {
+  await start(page, "/checklist");
+  // Assign the missing letter from the checklist (the task sheet route is in the demo journey).
+  const owner = page.getByLabel("Owner for Letter of support: Eastgate Tenants' Association");
+  await expect(owner).toHaveValue("");
+  await owner.selectOption({ label: "Mateus Villanueva-Reyes" });
+  await expect(page.locator("[data-msg]")).toHaveText("Letter of support: Eastgate Tenants' Association: assigned to Mateus Villanueva-Reyes. Logged.");
+  await page.getByLabel("Status of Letter of support: Eastgate Tenants' Association").selectOption("requested");
+  await expect(page.locator("[data-msg]")).toHaveText("Letter of support: Eastgate Tenants' Association: status set to Requested. Logged.");
+  const row = page.locator('[data-material="M-02"]');
+  await row.locator("summary").click();
+  await row.getByLabel("Name").fill("Letter of support: Eastgate Tenants' Association, from the chair");
+  await row.getByRole("button", { name: "Save name" }).click();
+  await expect(page.locator('[data-material="M-02"] th')).toContainText("from the chair");
+  await page.reload();
+  await expect(page.getByLabel("Owner for Letter of support: Eastgate Tenants' Association, from the chair")).toHaveValue("M");
+  await expect(page.getByLabel("Status of Letter of support: Eastgate Tenants' Association, from the chair")).toHaveValue("requested");
+
+  // The same assignment shows in the planner. Edit that task's hours and pin it to a fixed tentative date.
+  await page.getByRole("link", { name: "Season", exact: true }).click();
+  const chip = page.locator(".cal tbody tr").nth(2).getByRole("button", { name: /Request letter of support: Eastgate/ });
+  await chip.click();
+  const dlg = page.getByRole("dialog");
+  await expect(dlg.getByLabel("Owner")).toHaveValue("M");
+  await dlg.getByLabel("Hours").fill("3");
+  await dlg.getByLabel("Schedule").selectOption("fixed");
+  await dlg.getByLabel("Date", { exact: true }).fill("2026-12-18");
+  await dlg.getByLabel("This date is").selectOption("tentative");
+  await dlg.getByRole("button", { name: "Save task" }).click();
+  await expect(dlg.locator(".dlg-msg")).toHaveText("Task saved. Logged.");
+  await expect(dlg).toContainText("Fixed date, does not move with the deadline");
+  await expect(dlg).toContainText("Fri 18 Dec 2026, Tentative");
+  await dlg.getByRole("button", { name: "Close" }).click();
+  await expect(page.locator(".sum")).toContainText("5fixed");
+  const moved = page.getByRole("button", { name: /Request letter of support: Eastgate/ });
+  await expect(moved).toContainText("3 h, fixed date");
+  await expect(moved).toHaveCSS("border-top-style", "dashed");
+  await page.getByRole("button", { name: "7 days earlier" }).click();
+  await expect(page.locator(".sum")).toContainText("28moved");
+  await expect(moved).toContainText("Fri 18 Dec");   // it no longer follows the deadline
+
+  // A match line: the board voted, so its check is confirmed and the amount still to find drops.
+  const line = match(page).locator('[data-line-id="ML-02"]');
+  await expect(line).toContainText("Awaiting confirmation");
+  await line.locator("summary").click();
+  await line.getByLabel("Verifiable from our records").selectOption("yes");
+  await line.getByRole("button", { name: "Save line" }).click();
+  await expect(match(page).locator('[data-line-id="ML-02"] .verdict')).toHaveText("Counted");
+  await expect(match(page)).toContainText("Counted $15,000. Awaiting confirmation $6,000. Excluded $5,000.");
+  await expect(match(page).locator('[data-reading="total_project_cost"]')).toContainText("Still to find after counted lines$5,000");
+  await page.getByRole("link", { name: "Records", exact: true }).click();
+  await expect(page.locator(".log").first()).toContainText("edited match line");
+  await expect(page.locator(".log").first()).toContainText("edited task");
+  await expect(page.locator(".log").first()).toContainText("edited checklist item");
+});
+
+test("feed and records: save, dismiss and restore an opportunity, review the saved one, and a decision card goes stale when the notice is amended", async ({ page }) => {
+  await start(page, "/records");
+  // Empty state leads to the eligibility review.
+  await expect(page.getByText("No decisions recorded yet.")).toBeVisible();
+  await page.getByRole("link", { name: "Go to the eligibility review" }).click();
+  await expect(page).toHaveURL(/\/season$/);
+  await col(page, A).getByRole("radio", { name: "Pursue" }).check();
+  await col(page, A).getByRole("button", { name: "Record decision" }).click();
+  await expect(col(page, A).locator("[data-last]")).toBeVisible();
+
+  await page.getByRole("link", { name: "Notices", exact: true }).click();
+  const item = page.locator('[data-feed="HCAC-CVM-2027"]');
+  await expect(item).toContainText("Not saved.");
+  await item.getByRole("button", { name: "Dismiss" }).click();
+  await expect(page.locator("[data-feed-msg]")).toContainText("Cultural Vitality Mini-Grants dismissed.");
+  await expect(item).toHaveCount(0);
+  await page.locator('[data-dismissed="HCAC-CVM-2027"]').getByRole("button", { name: "Restore" }).click();
+  await expect(item).toContainText("Not saved.");
+  await item.getByRole("link", { name: /Read the guidance/ }).click();
+  await expect(page.locator(".guidance h3")).toHaveText("Cultural Vitality Mini-Grants");
+  await expect(page.getByText("Not saved yet.")).toBeVisible();
+  await item.getByRole("button", { name: "Save" }).click();
+  await expect(item).toContainText("Saved. Not reviewed. Decision: undecided.");
+  await expect(item.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
+  // The saved one is reviewed by the same job, with the same label, span marks and gate.
+  const solo = page.locator(".review .opp");
+  await solo.getByRole("button", { name: "Run the recorded eligibility review" }).click();
+  await expect(solo.locator(".opp-msg")).toHaveText("Recorded review finished: 2 conditions, 0 not met, 1 unknown, 0 with a passage that could not be verified.");
+  await expect(solo.getByText("Recorded example, not a live analysis")).toBeVisible();
+  await expect(page.locator(".sections mark")).toHaveCount(2);
+  await solo.getByRole("radio", { name: "Pass" }).check();
+  await solo.getByRole("button", { name: "Record decision" }).click();
+  await expect(solo.locator(".opp-msg")).toContainText("Decision recorded: pass.");
+
+  // Records: dated cards with the three assessments apart. Then the amendment arrives and the Riverbend card is marked stale.
+  await page.locator('[data-source="synthetic"]').getByRole("button", { name: "Check for updates" }).click();
+  await expect(page.locator('[data-source="synthetic"]')).toContainText("today");
+  await page.getByRole("link", { name: "Records", exact: true }).click();
+  await expect(page.locator(".card")).toHaveCount(2);
+  const riverbend = page.locator(".card", { hasText: "Youth Creative Futures Fund" });
+  await expect(riverbend.locator("h2")).toHaveText("Pursue Youth Creative Futures Fund, 2027 cycle");
+  await expect(riverbend.locator(".card-date")).toHaveText(/^\w{3},? \d{1,2} \w{3} \d{4}$/);
+  await expect(riverbend).toContainText("Decided by Ngozi Okafor-Bell");
+  await expect(riverbend).toContainText("Made against notice v2 (Amendment 1)");
+  await expect(riverbend.locator("[data-stale-record]")).toHaveText("Stale. The notice is now v3. This record still shows what was known at v2; review the current version and record a new decision.");
+  await expect(riverbend.getByRole("region", { name: "Eligibility" })).toContainText("No rule failed, 1 unknown open");
+  await expect(riverbend.getByRole("region", { name: "Strategic fit" })).toContainText("74 of 100");
+  await expect(riverbend.getByRole("region", { name: "Staff readiness" })).toContainText("Stretched");
+  await expect(riverbend).toContainText("Match basis. Section 3 requires a 20% match");
+  await expect(page.locator(".card", { hasText: "Cultural Vitality" }).locator("[data-stale-record]")).toHaveCount(0);
+});
+
+test("organization profile: edits are stored, and the workspace time zone decides the reminder times", async ({ page }) => {
+  await start(page, "/organization");
+  await expect(page.getByLabel("Legal name")).toHaveValue("Lanternworks Youth Print & Mural Studio");
+  await expect(page.getByRole("button", { name: "Save profile" })).toBeDisabled();
+  await expect(page.locator(".evidence li")).toHaveCount(7);
+  await page.getByLabel("Staff").fill("Two staff and a part-time bookkeeper");
+  await page.getByLabel("Time zone for reminders").selectOption("America/New_York");
+  await page.getByRole("button", { name: "Save profile" }).click();
+  await expect(page.locator("[data-msg]")).toHaveText("Profile saved. Reminders now fall at 09:00 in America/New_York. Logged.");
+  await page.reload();
+  await expect(page.getByLabel("Staff")).toHaveValue("Two staff and a part-time bookkeeper");
+  await page.getByRole("link", { name: "Season", exact: true }).click();
+  await expect(page.locator(".remind")).toHaveText("Reminders (America/New_York, the workspace time zone): Fri 15 Jan at 09:00, Thu 21 Jan at 09:00.");
+  const plan = await (await page.request.get(`/api/pursuits/${A}/plan`)).json();
+  expect(plan.reminders.map((r: { at_utc: string }) => r.at_utc)).toEqual(["2027-01-15T14:00:00.000Z", "2027-01-21T14:00:00.000Z"]);
+});
+
+test("pricing: labeled as a hypothesis, and the pilot form needs consent and stores the entry", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "See the price hypothesis and the pilot offer" }).click();
+  await expect(page).toHaveTitle("Pricing (hypothesis, not on sale) · GrantTrack");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("What GrantTrack is planned to cost");
+  await expect(page.getByText("A price hypothesis. Nothing here is on sale and no payment is taken.")).toBeVisible();
+  await expect(page.locator(".price")).toHaveText(["$0", "$49 per month, per team, not per seat"]);
+  await page.getByLabel("Email").fill("dana@example.org");
+  await page.getByLabel("Organization").fill("Riverside Youth Choir");
+  await page.getByRole("button", { name: "Ask about the pilot" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Tick the consent box so we may store these details.");
+  await page.getByLabel(/I agree that GrantTrack may store/).check();
+  await page.getByRole("button", { name: "Ask about the pilot" }).click();
+  await expect(page.locator("[data-sent]")).toContainText("Thank you. Your details are stored.");
+  expect((await page.request.get("/api/pilot-interest")).status()).not.toBe(200);
+  // Only marketing routes may be indexed.
+  expect((await page.request.get("/pricing")).headers()["x-robots-tag"]).toBeUndefined();
+  expect((await page.request.get("/season")).headers()["x-robots-tag"]).toBe("noindex, nofollow");
+  expect(await (await page.request.get("/robots.txt")).text()).toContain("Disallow: /season");
+  expect(await page.locator('meta[property="og:title"]').getAttribute("content")).toContain("GrantTrack");
 });

@@ -1,7 +1,9 @@
 User-agent: *
 Allow: /$
+Allow: /pricing$
 Disallow: /api/
 Disallow: /season
 Disallow: /notices
 Disallow: /checklist
 Disallow: /records
+Disallow: /organization
