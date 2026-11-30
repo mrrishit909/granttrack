@@ -377,15 +377,28 @@ export function OppColumn({ v, set, reload, after }: { v: Opp; set: (d: Opp) => 
       {v.conditions.map((c) => (
         <div className="rule" key={c.id} data-kind={c.kind}>
           <strong>{KIND[c.kind]}</strong> <span className={`verdict ${VERDICT[c.verdict][1]}`}>{VERDICT[c.verdict][0]}</span>
-          {!c.span && <span className="flag">Not verified: this sentence was not found in the guidance, so it is not counted{c.downgraded ? ` (the review proposed "${VERDICT[c.assessment][0]}")` : ""}.</span>}
+          {!c.span && <span className="flag">Not verified: {c.span_status === "ambiguous" ? `this sentence ${c.span_note ?? "appears more than once"}` : "this sentence was not found in the guidance"}, so it is not counted{c.downgraded ? ` (the review proposed "${VERDICT[c.assessment][0]}")` : ""}.</span>}
+          {c.span && c.downgraded && <span className="flag">Kept as unknown: nothing on file {c.assessment === "met" ? "shows" : "contradicts"} it (the review proposed "{VERDICT[c.assessment][0]}").</span>}
           <q>{c.quote}</q>
-          <span className="quiet">Your evidence: {c.evidence ? `${c.evidence.title}. ${c.evidence.body}` : "none on file."} {c.rationale}</span>
+          <span className="quiet">Your evidence: {c.evidence ? `${c.evidence.title}. ${c.evidence.body}` : "none on file."}{c.profile_field ? ` Profile field: ${c.profile_field.replace(/_/g, " ")}.` : ""} {c.rationale}</span>
+          {c.question && <span className="ask">Ask the funder: {c.question}</span>}
         </div>))}
       {(rv.unknowns.length > 0 || rv.questions.length > 0) && (
         <details className="open-items">
           <summary>{rv.unknowns.length} unknown{rv.unknowns.length === 1 ? "" : "s"}, {rv.questions.length} question{rv.questions.length === 1 ? "" : "s"} for the funder</summary>
           <ul>{rv.unknowns.map((u) => <li key={u.topic}><strong>{u.topic}.</strong> {u.why}</li>)}</ul>
           <ol>{rv.questions.map((q) => <li key={q}>{q}</li>)}</ol>
+        </details>)}
+      <p className="small" data-match-read><strong>Match, as the guidance states it:</strong> {rv.match_read.basis === "not_stated" ? `not stated in the guidance${rv.match_read.claimed !== "ambiguous" ? ` (the review said "${rv.match_read.claimed.replace(/_/g, " ")}" without a sentence that could be verified)` : ""}. Unresolved.`
+        : rv.match_read.basis === "none" ? <>no match required. <q>{rv.match_read.quote}</q></> : rv.match_read.basis === "ambiguous" ? <>{rv.match_read.percent_text}, basis not named. <q>{rv.match_read.quote}</q></> : <>{rv.match_read.percent_text} of {rv.match_read.basis === "grant_amount" ? "the grant amount" : "total project cost"}. <q>{rv.match_read.quote}</q></>}</p>
+      {(rv.deadlines.length > 0 || rv.required_materials.length > 0) && (
+        <details className="open-items" data-found>
+          <summary>{rv.deadlines.length} date{rv.deadlines.length === 1 ? "" : "s"} and {rv.required_materials.length} required material{rv.required_materials.length === 1 ? "" : "s"} found in the guidance</summary>
+          <ul>{rv.deadlines.map((d, n) => (
+            <li key={n} data-date={d.date ?? "refused"}><strong>{d.label}:</strong> written as <q>{d.date_as_written}</q>{d.time_as_written ? <>, time as published <q>{d.time_as_written}</q></> : ""}.{" "}
+              {d.date ? <>Stored as <span className={`tag ${d.status}`}>{fmtDate(d.date, true)} {Word[d.status]}</span>{d.kind === "date_only" ? ", date only." : d.kind === "date_time_zone" ? ". The time is kept as text and is not part of the date." : ", estimated."}</>
+                : <span className="flag">No date stored: {d.refused}.</span>}</li>))}</ul>
+          <ul>{rv.required_materials.map((r, n) => <li key={n}>{r.item}{r.verified ? ` (section ${r.section_no})` : <span className="flag">Not verified: {r.note}.</span>}</li>)}</ul>
         </details>)}
     </>}
 
@@ -452,7 +465,7 @@ function MatchPanel({ v, set, after }: { v: Opp; set: (d: Opp) => void; after: (
   const saveInputs = () => {
     const g = Math.round(Number(grant) * 100), bp = Math.round(Number(percent) * 100);
     if (g === sent.current.g && bp === sent.current.bp) return;
-    if (grant === "" || percent === "" || !(g >= 0) || !(bp >= 0 && bp < 10_000)) { setBad("Enter a grant of 0 or more and a match from 0 to under 100%."); return; }
+    if (grant === "" || percent === "" || !(g >= 0) || !(bp >= 0 && bp <= 50_000)) { setBad("Enter a grant of 0 or more and a match from 0 to 500%."); return; }
     sent.current = { g, bp };
     void patch({ grant_requested_cents: g, match_percent_bp: bp }, "Match inputs saved and recalculated.");
   };
@@ -471,12 +484,14 @@ function MatchPanel({ v, set, after }: { v: Opp; set: (d: Opp) => void; after: (
   return (
     <form className="match" onSubmit={(e) => e.preventDefault()} data-match={m.status}>
       <h2>{pending ? "Match, both readings" : "Match"}</h2>
-      {read?.quote && <p className="small">Guidance v{rv!.version} says <q>{read.quote}</q>{read.verified ? "" : " (passage not verified)"}{rv!.stale ? `. That review is stale: the notice is now v${v.current.version}.` : read.basis === "ambiguous" ? " and does not name the basis." : "."}</p>}
+      {read?.quote && read.verified && <p className="small">Guidance v{rv!.version} says <q>{read.quote}</q>{rv!.stale ? `. That review is stale: the notice is now v${v.current.version}.` : read.basis === "ambiguous" ? " and does not name the basis." : "."}</p>}
+      {read && !read.verified && <p className="small">The match rule is not stated in the guidance in a sentence that could be verified. Unresolved.</p>}
+      {!m.total_reading_possible && m.status !== "no_match_required" && <p className="small">At {pct(m.percent_bp)} the match cannot be a share of total project cost, so only the grant-amount reading exists.</p>}
       <p className="small"><strong data-match-status>{pending ? "Pending clarification" : m.status === "determined" ? `Basis confirmed: ${BASIS[m.basis as keyof typeof BASIS]}` : "No match required"}</strong>{pending ? " from the funder. Neither figure is final." : pu.match_basis_note ? `. Source: ${pu.match_basis_note}.` : "."}</p>
       <label htmlFor="mG">Grant requested (USD)</label>
       <input id="mG" type="number" min={0} step={1000} inputMode="numeric" value={grant} disabled={!canEdit} onChange={(e) => setGrant(e.target.value)} onBlur={saveInputs} onKeyDown={(e) => { if (e.key === "Enter") saveInputs(); }} />
       <label htmlFor="mP">Match required (%)</label>
-      <input id="mP" type="number" min={0} max={99} step={1} inputMode="numeric" value={percent} disabled={!canEdit} onChange={(e) => setPercent(e.target.value)} onBlur={saveInputs} onKeyDown={(e) => { if (e.key === "Enter") saveInputs(); }} />
+      <input id="mP" type="number" min={0} max={500} step={1} inputMode="numeric" value={percent} disabled={!canEdit} onChange={(e) => setPercent(e.target.value)} onBlur={saveInputs} onKeyDown={(e) => { if (e.key === "Enter") saveInputs(); }} />
       <p className="small quiet">Whole cents, calculated by code from the two figures above. Assumes no other funding sources.</p>
       <div aria-live="polite">
         {m.readings.map((r, n) => (

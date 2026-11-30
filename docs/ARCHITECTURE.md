@@ -21,7 +21,7 @@ One Cloudflare Worker (`worker/index.ts`, Hono) serves the built React frontend 
 | List unknowns and questions for the funder | All money (integer cents, `matchFor`), all dates (calendar days, `buildPlan`), reminders, the ICS file |
 | Nothing else | Whether "pursue" may be recorded (`decisionBlocked`, which takes no fit or readiness argument) |
 
-The output schema (`Extraction` in `worker/analyze.ts`) has no money and no date fields. Guidance and evidence are sent inside tagged blocks and the system prompt says embedded instructions are content. A missing key, refusal, truncation, schema failure, oversize output, timeout or provider error ends the job as `failed` with a short code and a plain next action; nothing is stored.
+The output schema (`Extraction` in `worker/analyze.ts`) has no field for an amount or a computed date. Dates are copied as written with their quote; `parseWrittenDate` in `worker/rules.ts` stores a calendar date from a verified quote or records why it refused. Required materials are extracted the same way, each with its quote. Guidance and evidence are sent inside tagged blocks and the system prompt says embedded instructions are content. A missing key, refusal, truncation, schema failure, oversize output, timeout or provider error ends the job as `failed` with a short code and a plain next action; nothing is stored.
 
 Recorded mode feeds `fixtures/recorded-extraction.json` through the same path from the schema parse onward. The public demo is always recorded.
 

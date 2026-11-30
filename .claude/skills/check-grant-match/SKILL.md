@@ -22,7 +22,7 @@ If the guidance is missing, stop and ask for it. Do not work from a summary.
    - `total` when the text says the percentage is of total project cost, total budget, or total project expenses.
    - `grant` when it says the percentage is of the grant, the award, or the amount requested.
    - `ambiguous` when it gives a percentage and does not say of what ("A 20% match is required"), or when two passages disagree. Never pick one because it is more common.
-   - A ratio such as "1:1" or "dollar for dollar" means the match equals the grant amount. State that figure directly (it needs no arithmetic) and do not run the script, which takes percentages under 100.
+   - A ratio such as "1:1" or "dollar for dollar" is 100 percent of the grant amount: run the script with `100 grant`. A share of total project cost must be under 100 percent; the script refuses it otherwise.
 3. **Compute with the script, never in your head.** Run:
 
    ```

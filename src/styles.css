@@ -185,6 +185,7 @@ button.chip:hover{background:var(--wash)}
 .rule{padding:10px 0;border-bottom:1px solid var(--line);font-size:14px;line-height:20px}
 .rule q,.match q{font-family:var(--serif);font-size:15px}
 .rule q{display:block;margin:2px 0}
+.ask{display:block;margin-top:2px;font-weight:500}
 .verdict{display:inline-block;padding:0 8px;border-radius:3px;font-weight:600;font-size:13px;line-height:20px;background:var(--white)}
 .v-met{border:2px solid var(--ink)}
 .v-unknown{border:2px dashed var(--ink)}

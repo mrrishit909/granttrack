@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import fixture from "../fixtures/synthetic-case.json";
 import { addDays, buildIcs, buildPlan, dayDiff, decisionBlocked, effectiveVerdict, eligibility, fmtDate, freshness, isDateOnly, lineStatus, matchFor, matchReview, mondayOf, nextDeadline,
-  parseIcs, planSentence, reminders, usd, zonedToUtc, type IcsEvent, type Lane, type MatchLine } from "./rules";
+  parseIcs, parseWrittenDate, planSentence, reminders, usd, zonedToUtc, type IcsEvent, type Lane, type MatchLine } from "./rules";
 
 const lanes: Lane[] = fixture.members.filter((m) => m.weekly_hours != null).map((m) => ({ id: m.id, name: m.display_name, title: m.title, weekly_hours: m.weekly_hours!, hours_exceptions: m.hours_exceptions as Record<string, number> }));
 const TODAY = "2026-12-09", PUBLISHED = "2027-01-22";
@@ -27,8 +27,26 @@ describe("match arithmetic, integer cents", () => {
   it("refuses input that is not whole cents, or a percent of 100 or more", () => {
     expect(() => matchFor(80_000.5, 2000, "grant_amount")).toThrow(RangeError);
     expect(() => matchFor(-1, 2000, "grant_amount")).toThrow(RangeError);
-    expect(() => matchFor(8_000_000, 10_000, "total_project_cost")).toThrow(RangeError);
     expect(() => matchFor(8_000_000, 20.5, "total_project_cost")).toThrow(RangeError);
+    expect(() => matchFor(8_000_000, 50_001, "grant_amount")).toThrow(/0 to 500 percent/);
+  });
+  it("handles every valid percentage: a 1:1 match, 50 percent of total, and zero", () => {
+    // 1:1 is 100 percent of the grant amount. The same requirement written as a share of total project cost is 50 percent.
+    expect(matchFor(8_000_000, 10_000, "grant_amount")).toEqual({ basis: "grant_amount", match_cents: 8_000_000, total_cents: 16_000_000 });
+    expect(matchFor(8_000_000, 5000, "total_project_cost")).toEqual({ basis: "total_project_cost", match_cents: 8_000_000, total_cents: 16_000_000 });
+    expect(matchFor(8_000_000, 20_000, "grant_amount").match_cents).toBe(16_000_000);          // 2:1
+    expect(matchFor(8_000_000, 9999, "total_project_cost").match_cents).toBe(79_992_000_000);   // 99.99 percent: valid, and enormous
+    expect(matchFor(8_000_000, 0, "grant_amount")).toEqual({ basis: "grant_amount", match_cents: 0, total_cents: 8_000_000 });
+    expect(matchFor(0, 2000, "total_project_cost").match_cents).toBe(0);
+    expect(matchFor(100_000_000_000, 50_000, "grant_amount").match_cents).toBe(500_000_000_000);   // the largest input stays exact
+  });
+  it("rejects a share of total project cost at or above 100 percent, with a message that says why", () => {
+    expect(() => matchFor(8_000_000, 10_000, "total_project_cost")).toThrow(/must be under 100 percent; 100 percent or more only makes sense as a percent of the grant amount/);
+    expect(() => matchFor(8_000_000, 15_000, "total_project_cost")).toThrow(RangeError);
+    // Unconfirmed at 100 percent: the total-cost reading does not exist, so one reading is shown and the basis is still not confirmed by code.
+    const r = matchReview({ grant_cents: 8_000_000, percent_bp: 10_000, basis: "unconfirmed", lines: [] });
+    expect(r).toMatchObject({ status: "pending_clarification", total_reading_possible: false, difference_cents: 0 });
+    expect(r.readings.map((x) => [x.basis, x.match_cents])).toEqual([["grant_amount", 8_000_000]]);
   });
   it("acceptance: ambiguous guidance remains unresolved (both readings shown, status pending clarification)", () => {
     const r = matchReview({ grant_cents: 8_000_000, percent_bp: 2000, basis: "unconfirmed", lines: [] });
@@ -115,6 +133,22 @@ describe("dates", () => {
   });
 });
 
+describe("a date as written becomes a calendar date only when code can read it", () => {
+  it("reads the forms guidance uses and returns a ten-character date, never a time", () => {
+    for (const [text, date] of [["Friday, January 22, 2027", "2027-01-22"], ["January 22, 2027", "2027-01-22"], ["Jan. 22, 2027", "2027-01-22"], ["22 January 2027", "2027-01-22"],
+      ["Fri 15 Jan 2027", "2027-01-15"], ["March 1st, 2027", "2027-03-01"], ["2027-02-26", "2027-02-26"], ["  FRIDAY,  February 26, 2027 ", "2027-02-26"]] as const)
+      expect([text, parseWrittenDate(text)]).toEqual([text, { date }]);
+  });
+  it("refuses anything it would have to complete, guess or strip", () => {
+    for (const [text, why] of [["April 2027", /not a full calendar date/], ["the second Friday of March", /not a full calendar date/], ["January 22", /not a full calendar date/], ["01/02/2027", /not a full calendar date/],
+      ["Thursday, January 22, 2027", /weekday does not match: Fri 22 Jan 2027/], ["February 30, 2027", /no such day/], ["Smarch 3, 2027", /month not recognized/],
+      ["January 22, 2027 at 5:00 p.m. ET", /contains a time/], ["January 22, 2027 5pm", /contains a time/], ["2027-01-22T17:00:00Z", /contains a time/], ["", /not a full calendar date/]] as const) {
+      const r = parseWrittenDate(text);
+      expect("refused" in r && why.test(r.refused), `${text} -> ${JSON.stringify(r)}`).toBe(true);
+    }
+  });
+});
+
 describe("ICS export", () => {
   const events: IcsEvent[] = [
     { uid: "deadline@granttrack", date: "2027-01-15", status: "confirmed", summary: "Funder deadline (Confirmed): Riverbend Community Foundation, Youth Creative Futures Fund; 2027 cycle", description: "Date only.", alarm_days_before: [7, 1] },
@@ -172,11 +206,18 @@ describe("eligibility gate", () => {
     expect(eligibility([met, met]).state).toBe("clear");
   });
   it("an unverified quote proves nothing either way, and met needs a real evidence record", () => {
-    expect(effectiveVerdict("met", false, true)).toBe("unknown");
-    expect(effectiveVerdict("not_met", false, true)).toBe("unknown");
-    expect(effectiveVerdict("met", true, false)).toBe("unknown");
-    expect(effectiveVerdict("met", true, true)).toBe("met");
-    expect(effectiveVerdict("not_met", true, false)).toBe("not_met");
+    const both = { evidence: true, profile: true }, none = { evidence: false, profile: false };
+    expect(effectiveVerdict("met", false, both)).toBe("unknown");
+    expect(effectiveVerdict("not_met", false, both)).toBe("unknown");
+    expect(effectiveVerdict("met", true, none)).toBe("unknown");
+    expect(effectiveVerdict("met", true, { evidence: false, profile: true })).toBe("unknown");   // a profile line is not proof that a rule is met
+    expect(effectiveVerdict("met", true, both)).toBe("met");
+  });
+  it("not met needs a contradiction (an evidence record or a profile field); a silent profile is unknown", () => {
+    expect(effectiveVerdict("not_met", true, { evidence: true, profile: false })).toBe("not_met");
+    expect(effectiveVerdict("not_met", true, { evidence: false, profile: true })).toBe("not_met");
+    expect(effectiveVerdict("not_met", true, { evidence: false, profile: false })).toBe("unknown");
+    expect(effectiveVerdict("unknown", true, { evidence: true, profile: true })).toBe("unknown");
   });
 });
 

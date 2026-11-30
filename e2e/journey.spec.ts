@@ -47,6 +47,14 @@ test("demo journey: geography conflict, match read both ways, missing letter ass
   await expect(col(page, B).getByRole("radio", { name: "Pursue" })).toHaveCount(0);
   await expect(col(page, B).locator('.rule[data-kind="other"]')).toContainText("Not verified: this sentence was not found in the guidance");
   await expect(col(page, B).locator('.rule[data-kind="other"] .verdict')).toHaveText("Unknown");
+  // What else the review found, each from a quoted sentence: a pattern is not a date, so none is stored for Three Counties.
+  await expect(col(page, B).locator("[data-match-read]")).toContainText("Match, as the guidance states it: no match required.");
+  await col(page, B).locator("[data-found] summary").click();
+  await expect(col(page, B).locator("[data-found]")).toContainText("written as the second Friday of March. No date stored: not a full calendar date (day, month and year).");
+  await col(page, A).locator("[data-found] summary").click();
+  await expect(col(page, A).locator('[data-date="2027-01-22"]')).toContainText("Application deadline: written as Friday, January 22, 2027. Stored as Fri 22 Jan 2027 Confirmed, date only.");
+  await expect(col(page, A).locator("[data-found]")).toContainText("8 required materials");
+  await expect(col(page, A).locator('.rule[data-kind="match"] .ask')).toContainText("Ask the funder:");
 
   // The second needs a 20% match. The guidance does not say of what, so both readings stand.
   await expect(match(page).locator("[data-match-status]")).toHaveText("Pending clarification");

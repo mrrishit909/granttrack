@@ -123,10 +123,13 @@ type Pursuit = { external_id: string; owner_id: string | null; grant_requested_c
   plan_deadline_date: string; plan_deadline_confirmed: number; plan_baseline_date: string; plan_source_version: number; version: number };
 export const getPursuit = (db: Sql, ws: string, id: string) => db.first<Pursuit>("SELECT * FROM pursuits WHERE workspace_id = ? AND external_id = ?", ws, id);
 
-type CondRow = { id: string; opp_version: number; kind: string; requirement: string; section_no: number; quote: string; span_start: number | null; span_end: number | null; span_status: string;
+export type ReviewDate = { label: string; section_no: number | null; quote: string; date_as_written: string; time_as_written: string | null; kind: "date_only" | "date_time_zone" | "anticipated";
+  verified: boolean; date: string | null; refused: string | null; status: "confirmed" | "tentative" };
+export type ReviewMaterial = { item: string; section_no: number | null; quote: string; verified: boolean; note: string | null };
+type CondRow = { span_note: string | null; profile_field: string | null; question: string | null; id: string; opp_version: number; kind: string; requirement: string; section_no: number; quote: string; span_start: number | null; span_end: number | null; span_status: string;
   evidence_id: string | null; evidence_title: string | null; evidence_body: string | null; rationale: string; assessment: Verdict; verdict: Verdict };
 type ReviewRow = { opp_version: number; run_id: string; model: string; prompt_version: string; mode: "live" | "recorded"; created_at: string; unknowns: string; questions: string;
-  match_percent_text: string | null; match_basis_read: string; match_section_no: number | null; match_quote: string | null; match_span_status: string };
+  match_percent_text: string | null; match_basis_read: string; match_section_no: number | null; match_quote: string | null; match_span_status: string; match_span_note: string | null; deadlines: string; materials: string };
 
 async function pursuitMatch(db: Sql, ws: string, p: Pursuit) {
   const lines = await db.all<{ id: string; version: number; label: string; amount_cents: number; source_kind: string; note: string | null; evidence_title: string | null; verifiable: number | null; not_other_federal: number | null; non_federal_source: number | null }>(
@@ -153,6 +156,7 @@ export async function opportunityView(db: Sql, ws: string, id: string, sectionsV
   const conditions = rows.map((c) => ({ id: c.id, kind: c.kind, requirement: c.requirement, section_no: c.section_no, quote: c.quote,
     span: c.span_status === "verified" ? { start: c.span_start!, end: c.span_end! } : null, span_status: c.span_status,
     evidence: c.evidence_id ? { id: c.evidence_id, title: c.evidence_title, body: c.evidence_body } : null, rationale: c.rationale,
+    span_note: c.span_note, profile_field: c.profile_field, question: c.question,
     assessment: c.assessment, verdict: c.verdict, downgraded: c.assessment !== c.verdict }));
   const stale = !!rv && rv.opp_version !== current.version;
   const elig = eligibility(conditions);
@@ -160,8 +164,15 @@ export async function opportunityView(db: Sql, ws: string, id: string, sectionsV
   const review = rv && { version: rv.opp_version, stale, run_id: rv.run_id, model: rv.model, prompt_version: rv.prompt_version, mode: rv.mode, recorded: rv.mode === "recorded", created_at: rv.created_at,
     unknowns: JSON.parse(rv.unknowns) as { topic: string; why: string }[], questions: JSON.parse(rv.questions) as string[],
     // What the review read in the guidance about the match. A proposal: only a reviewer confirms the basis.
-    match_read: { percent_text: rv.match_percent_text, basis: rv.match_span_status === "verified" || rv.match_basis_read === "none" ? rv.match_basis_read : "ambiguous",
-      section_no: rv.match_section_no, quote: rv.match_quote, verified: rv.match_span_status === "verified" } };
+    // Every reading needs its verified quote, "no match required" included. Without one the guidance has not been shown to say anything.
+    match_read: { percent_text: rv.match_percent_text, basis: (rv.match_span_status === "verified" ? rv.match_basis_read : "not_stated") as "total_project_cost" | "grant_amount" | "ambiguous" | "none" | "not_stated",
+      claimed: rv.match_basis_read, section_no: rv.match_section_no, quote: rv.match_quote, verified: rv.match_span_status === "verified", note: rv.match_span_note },
+    // Dates and required materials the review found, each with its quote. A date is stored only when code could read it from a verified quote.
+    deadlines: JSON.parse(rv.deadlines) as ReviewDate[], required_materials: JSON.parse(rv.materials) as ReviewMaterial[] };
+  const match = p ? await pursuitMatch(db, ws, p) : null;
+  // "No match" recorded on the pursuit (from the notice's metadata) is not settled once a review has looked and found no sentence that says so.
+  const noneUnsupported = !!match && !!p && p.match_basis === "none" && !!review && review.match_read.basis !== "none";
+  const matchOut = match && { ...match, none_unsupported: noneUnsupported, status: noneUnsupported ? "pending_clarification" as const : match.status };
   return {
     id, current, sections_version: shown.version, sections,
     versions: versions.map((v) => ({ version: v.version, amendment_label: v.amendment_label, amendment_summary: v.amendment_summary, posted_date: v.posted_date, fetched_at: v.fetched_at,
@@ -172,7 +183,7 @@ export async function opportunityView(db: Sql, ws: string, id: string, sectionsV
     readiness: p && { level: p.readiness, note: p.readiness_note },
     pursuit: p && { version: p.version, owner_id: p.owner_id, decision: p.decision, grant_requested_cents: p.grant_requested_cents, match_percent_bp: p.match_percent_bp,
       match_basis: p.match_basis, match_basis_note: p.match_basis_note },
-    match: p ? await pursuitMatch(db, ws, p) : null,
+    match: matchOut,
     recorded_available: !!recordedFor(id, current.version),
     jobs: await db.all<Job>("SELECT id, kind, status, mode, input, error, result, created_at, updated_at FROM jobs WHERE workspace_id = ? AND json_extract(input, '$.external_id') = ? ORDER BY created_at DESC LIMIT 5", ws, id),
     decisions: (await db.all<{ id: string; opp_version: number; decision: string; decided_by: string; decided_at: string }>(
@@ -288,9 +299,10 @@ export async function buildDecision(db: Sql, ws: string, id: string, viewer: { t
       conditions: v.conditions.map((c) => ({ kind: c.kind, requirement: c.requirement, quote: c.quote, passage_verified: c.span != null, verdict: c.verdict, evidence: c.evidence?.title ?? null, rationale: c.rationale })) },
     strategic_fit: v.fit, staff_readiness: v.readiness && { ...v.readiness, plan: pv?.plan.counts ?? null },
     match: v.match && { status: v.match.status, grant_cents: v.match.grant_cents, percent_bp: v.match.percent_bp, basis: v.match.basis, basis_note: v.pursuit?.match_basis_note ?? null,
-      readings: v.match.readings, counted_cents: v.match.counted_cents, pending_cents: v.match.pending_cents, excluded_cents: v.match.excluded_cents },
+      none_unsupported: v.match.none_unsupported, readings: v.match.readings, counted_cents: v.match.counted_cents, pending_cents: v.match.pending_cents, excluded_cents: v.match.excluded_cents },
     deadline: pv && { date: pv.plan.deadline, status: pv.plan.confirmed ? "confirmed" : "tentative" },
-    unknowns: v.review?.unknowns ?? [], questions_for_funder: v.review?.questions ?? [],
+    unknowns: v.review?.unknowns ?? [], questions_for_funder: [...(v.review?.questions ?? []), ...v.conditions.flatMap((c) => (c.question ? [c.question] : []))],
+    dates_found: v.review?.deadlines ?? [], required_materials: v.review?.required_materials ?? [],
     review: v.review && { run_id: v.review.run_id, model: v.review.model, prompt_version: v.review.prompt_version, mode: v.review.mode, label: v.review.recorded ? RECORDED_LABEL : null },
   };
 }

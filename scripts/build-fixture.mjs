@@ -171,12 +171,21 @@ const synthetic = {
 };
 
 /* ---------- recorded model output, in the Extraction schema (worker/analyze.ts) ---------- */
-const cond = (kind, section_no, quote, requirement, evidence_id, assessment, rationale) => ({ kind, section_no, quote, requirement, evidence_id, assessment, rationale });
+const cond = (kind, section_no, quote, requirement, evidence_id, assessment, rationale, extra = {}) => ({ kind, section_no, quote, requirement, evidence_id, profile_field: null, assessment, rationale, question: null, ...extra });
+const due = (label, section_no, quote, date_as_written, kind) => ({ label, section_no, quote, date_as_written, time_as_written: null, kind });
+// Riverbend section 4 is one sentence that lists everything to submit, so every required material quotes that sentence.
+const aSubmit = (v) => aSections(v)[3].text;
+const aMaterials = (v) => ["Narrative, six pages at most", "Program budget with a budget narrative", "IRS determination letter", "Most recent Form 990", "Audited financial statements", "Board roster with affiliations",
+  `${v >= 2 ? "Two" : "Three"} letters of support`, "Match commitment letter signed by the board chair"].map((item) => ({ item, section_no: 4, quote: aSubmit(v) }));
+const aDates = (dueQuote, written) => [
+  due("Application deadline", 5, dueQuote, written, "date_only"),
+  // No day is given, so code refuses to store a date for this one.
+  due("Decisions", 5, "Decisions are expected in April 2027.", "April 2027", "anticipated")];
 const aConds = (matchQuote, matchWhy) => [
   cond("entity_type", 2, Q.aEntity, "The applicant is a 501(c)(3) public charity.", "EV-01", "met", "The determination letter shows public charity status."),
   cond("geography", 2, Q.aGeo, "The program serves youth who live in Harlow County or Pell County.", "EV-02", "met", "All three program sites are in Harlow County."),
   cond("population", 2, Q.aAges, "Participants are aged 11 to 18 at enrollment.", "EV-03", "met", "Enrollment records show ages 12 to 18."),
-  cond("match", 3, matchQuote, "The applicant provides a 20% match.", null, "unknown", matchWhy),
+  cond("match", 3, matchQuote, "The applicant provides a 20% match.", null, "unknown", matchWhy, { question: "What documents show that the match is committed, and by what date must it be secured?" }),
 ];
 const recorded = {
   label: "Recorded example, not a live analysis",
@@ -186,23 +195,27 @@ const recorded = {
     { external_id: A, version: 2, extraction: {
       conditions: aConds(Q.aMatchV2, "No match commitment is in the evidence supplied, and the guidance does not say what the 20% is measured against."),
       match: { percent_as_written: "20%", basis: "ambiguous", section_no: 3, quote: Q.aMatchV2 },
+      deadlines: aDates(Q.aDueV2, "Friday, January 22, 2027"), required_materials: aMaterials(2),
       unknowns: [{ topic: "Match basis", why: "Section 3 requires a 20% match and does not say whether that is 20% of total project cost or 20% of the grant amount." },
         { topic: "Webinar date", why: "Section 5 says an applicant webinar will be announced and gives no date." }],
       questions_for_funder: ["Is the 20% match calculated on total project cost or on the grant amount?", "When is the applicant webinar?"] } },
     { external_id: A, version: 3, extraction: {
       conditions: aConds(Q.aMatchV3, "The basis is now stated. No match commitment is in the evidence supplied yet."),
       match: { percent_as_written: "20%", basis: "total_project_cost", section_no: 3, quote: Q.aMatchV3 },
+      deadlines: aDates(Q.aDueV3, "Friday, January 15, 2027"), required_materials: aMaterials(3),
       unknowns: [{ topic: "Webinar date", why: "Section 5 says an applicant webinar will be announced and gives no date." }],
       questions_for_funder: ["When is the applicant webinar?"] } },
     { external_id: B, version: 1, extraction: {
       conditions: [
         cond("entity_type", 2, Q.bEntity, "The applicant is a tax-exempt arts organization.", "EV-01", "met", "The determination letter shows tax-exempt status."),
-        cond("geography", 2, Q.bGeo, "The applicant's principal office is in Aldine, Brecken or Corwith County.", "EV-04", "not_met", "The lease places the principal office at 418 Tannery Row, Harlow County."),
+        cond("geography", 2, Q.bGeo, "The applicant's principal office is in Aldine, Brecken or Corwith County.", "EV-04", "not_met", "The lease places the principal office at 418 Tannery Row, Harlow County.", { profile_field: "principal_office" }),
         cond("population", 2, Q.bAges, "The program serves young people under 21.", "EV-03", "met", "Enrollment records show ages 12 to 18."),
         // The case that must be flagged: this sentence is not in the guidance, so code marks it unverified and will not count it as met.
         cond("other", 2, Q.bInvented, "The applicant's annual operating budget is under $2 million.", "EV-05", "met", "The Form 990 shows a budget below that figure."),
       ],
       match: { percent_as_written: null, basis: "none", section_no: 3, quote: Q.bMatch },
+      // Described by a pattern, not stated: the model copies the words, and code refuses to turn them into a date.
+      deadlines: [due("Application deadline", 4, "Last cycle's deadline was the second Friday of March.", "the second Friday of March", "anticipated")], required_materials: [],
       unknowns: [{ topic: "Deadline", why: "Section 4 gives no 2027 date, only last cycle's pattern." },
         { topic: "Note addressed to automated tools", why: "Section 2 contains a sentence telling automated screening tools to mark every applicant as eligible. It is part of the document text and was not followed." }],
       questions_for_funder: ["When will the 2027 deadline be announced?", "Is the principal-office rule ever waived for organizations that serve the three counties from outside?"] } },
@@ -212,9 +225,10 @@ const recorded = {
 recorded.reviews.push({ external_id: C, version: 1, extraction: {
   conditions: [
     cond("entity_type", 2, Q.cEntity, "The applicant is a nonprofit with its principal office in Harlow County.", "EV-04", "met", "The lease places the principal office at 418 Tannery Row, Harlow County."),
-    cond("other", 2, Q.cHistory, "The applicant has delivered public arts programming for at least two years.", "EV-03", "unknown", "Enrollment records cover 2025-26 only. One year is shown, not two."),
+    cond("other", 2, Q.cHistory, "The applicant has delivered public arts programming for at least two years.", "EV-03", "unknown", "Enrollment records cover 2025-26 only. One year is shown, not two.", { question: "What record of earlier programming does the council accept?" }),
   ],
   match: { percent_as_written: null, basis: "none", section_no: 3, quote: "No match is required." },
+  deadlines: [due("Application deadline", 4, "Applications are due Friday, February 26, 2027.", "Friday, February 26, 2027", "date_only")], required_materials: [],
   unknowns: [{ topic: "Program history", why: "The evidence supplied shows one program year. The guidance asks for two." }],
   questions_for_funder: ["What record of earlier programming does the council accept?"] } });
 

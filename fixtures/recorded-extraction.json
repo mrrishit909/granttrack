@@ -14,8 +14,10 @@
       "quote": "Applicants must be 501(c)(3) public charities.",
       "requirement": "The applicant is a 501(c)(3) public charity.",
       "evidence_id": "EV-01",
+      "profile_field": null,
       "assessment": "met",
-      "rationale": "The determination letter shows public charity status."
+      "rationale": "The determination letter shows public charity status.",
+      "question": null
      },
      {
       "kind": "geography",
@@ -23,8 +25,10 @@
       "quote": "Programs must serve youth residing in Harlow County or Pell County.",
       "requirement": "The program serves youth who live in Harlow County or Pell County.",
       "evidence_id": "EV-02",
+      "profile_field": null,
       "assessment": "met",
-      "rationale": "All three program sites are in Harlow County."
+      "rationale": "All three program sites are in Harlow County.",
+      "question": null
      },
      {
       "kind": "population",
@@ -32,8 +36,10 @@
       "quote": "Participants must be aged 11 to 18 at enrollment.",
       "requirement": "Participants are aged 11 to 18 at enrollment.",
       "evidence_id": "EV-03",
+      "profile_field": null,
       "assessment": "met",
-      "rationale": "Enrollment records show ages 12 to 18."
+      "rationale": "Enrollment records show ages 12 to 18.",
+      "question": null
      },
      {
       "kind": "match",
@@ -41,8 +47,10 @@
       "quote": "A 20% match is required.",
       "requirement": "The applicant provides a 20% match.",
       "evidence_id": null,
+      "profile_field": null,
       "assessment": "unknown",
-      "rationale": "No match commitment is in the evidence supplied, and the guidance does not say what the 20% is measured against."
+      "rationale": "No match commitment is in the evidence supplied, and the guidance does not say what the 20% is measured against.",
+      "question": "What documents show that the match is committed, and by what date must it be secured?"
      }
     ],
     "match": {
@@ -51,6 +59,66 @@
      "section_no": 3,
      "quote": "A 20% match is required."
     },
+    "deadlines": [
+     {
+      "label": "Application deadline",
+      "section_no": 5,
+      "quote": "Applications are due Friday, January 22, 2027.",
+      "date_as_written": "Friday, January 22, 2027",
+      "time_as_written": null,
+      "kind": "date_only"
+     },
+     {
+      "label": "Decisions",
+      "section_no": 5,
+      "quote": "Decisions are expected in April 2027.",
+      "date_as_written": "April 2027",
+      "time_as_written": null,
+      "kind": "anticipated"
+     }
+    ],
+    "required_materials": [
+     {
+      "item": "Narrative, six pages at most",
+      "section_no": 4,
+      "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair."
+     },
+     {
+      "item": "Program budget with a budget narrative",
+      "section_no": 4,
+      "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair."
+     },
+     {
+      "item": "IRS determination letter",
+      "section_no": 4,
+      "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair."
+     },
+     {
+      "item": "Most recent Form 990",
+      "section_no": 4,
+      "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair."
+     },
+     {
+      "item": "Audited financial statements",
+      "section_no": 4,
+      "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair."
+     },
+     {
+      "item": "Board roster with affiliations",
+      "section_no": 4,
+      "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair."
+     },
+     {
+      "item": "Two letters of support",
+      "section_no": 4,
+      "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair."
+     },
+     {
+      "item": "Match commitment letter signed by the board chair",
+      "section_no": 4,
+      "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair."
+     }
+    ],
     "unknowns": [
      {
       "topic": "Match basis",
@@ -78,8 +146,10 @@
       "quote": "Applicants must be 501(c)(3) public charities.",
       "requirement": "The applicant is a 501(c)(3) public charity.",
       "evidence_id": "EV-01",
+      "profile_field": null,
       "assessment": "met",
-      "rationale": "The determination letter shows public charity status."
+      "rationale": "The determination letter shows public charity status.",
+      "question": null
      },
      {
       "kind": "geography",
@@ -87,8 +157,10 @@
       "quote": "Programs must serve youth residing in Harlow County or Pell County.",
       "requirement": "The program serves youth who live in Harlow County or Pell County.",
       "evidence_id": "EV-02",
+      "profile_field": null,
       "assessment": "met",
-      "rationale": "All three program sites are in Harlow County."
+      "rationale": "All three program sites are in Harlow County.",
+      "question": null
      },
      {
       "kind": "population",
@@ -96,8 +168,10 @@
       "quote": "Participants must be aged 11 to 18 at enrollment.",
       "requirement": "Participants are aged 11 to 18 at enrollment.",
       "evidence_id": "EV-03",
+      "profile_field": null,
       "assessment": "met",
-      "rationale": "Enrollment records show ages 12 to 18."
+      "rationale": "Enrollment records show ages 12 to 18.",
+      "question": null
      },
      {
       "kind": "match",
@@ -105,8 +179,10 @@
       "quote": "A match equal to 20% of total project cost is required.",
       "requirement": "The applicant provides a 20% match.",
       "evidence_id": null,
+      "profile_field": null,
       "assessment": "unknown",
-      "rationale": "The basis is now stated. No match commitment is in the evidence supplied yet."
+      "rationale": "The basis is now stated. No match commitment is in the evidence supplied yet.",
+      "question": "What documents show that the match is committed, and by what date must it be secured?"
      }
     ],
     "match": {
@@ -115,6 +191,66 @@
      "section_no": 3,
      "quote": "A match equal to 20% of total project cost is required."
     },
+    "deadlines": [
+     {
+      "label": "Application deadline",
+      "section_no": 5,
+      "quote": "Applications are due Friday, January 15, 2027.",
+      "date_as_written": "Friday, January 15, 2027",
+      "time_as_written": null,
+      "kind": "date_only"
+     },
+     {
+      "label": "Decisions",
+      "section_no": 5,
+      "quote": "Decisions are expected in April 2027.",
+      "date_as_written": "April 2027",
+      "time_as_written": null,
+      "kind": "anticipated"
+     }
+    ],
+    "required_materials": [
+     {
+      "item": "Narrative, six pages at most",
+      "section_no": 4,
+      "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair."
+     },
+     {
+      "item": "Program budget with a budget narrative",
+      "section_no": 4,
+      "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair."
+     },
+     {
+      "item": "IRS determination letter",
+      "section_no": 4,
+      "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair."
+     },
+     {
+      "item": "Most recent Form 990",
+      "section_no": 4,
+      "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair."
+     },
+     {
+      "item": "Audited financial statements",
+      "section_no": 4,
+      "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair."
+     },
+     {
+      "item": "Board roster with affiliations",
+      "section_no": 4,
+      "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair."
+     },
+     {
+      "item": "Two letters of support",
+      "section_no": 4,
+      "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair."
+     },
+     {
+      "item": "Match commitment letter signed by the board chair",
+      "section_no": 4,
+      "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair."
+     }
+    ],
     "unknowns": [
      {
       "topic": "Webinar date",
@@ -137,8 +273,10 @@
       "quote": "Open to tax-exempt arts organizations.",
       "requirement": "The applicant is a tax-exempt arts organization.",
       "evidence_id": "EV-01",
+      "profile_field": null,
       "assessment": "met",
-      "rationale": "The determination letter shows tax-exempt status."
+      "rationale": "The determination letter shows tax-exempt status.",
+      "question": null
      },
      {
       "kind": "geography",
@@ -146,8 +284,10 @@
       "quote": "The applicant's principal office must be located in Aldine, Brecken or Corwith County.",
       "requirement": "The applicant's principal office is in Aldine, Brecken or Corwith County.",
       "evidence_id": "EV-04",
+      "profile_field": "principal_office",
       "assessment": "not_met",
-      "rationale": "The lease places the principal office at 418 Tannery Row, Harlow County."
+      "rationale": "The lease places the principal office at 418 Tannery Row, Harlow County.",
+      "question": null
      },
      {
       "kind": "population",
@@ -155,8 +295,10 @@
       "quote": "Programs must serve young people under 21.",
       "requirement": "The program serves young people under 21.",
       "evidence_id": "EV-03",
+      "profile_field": null,
       "assessment": "met",
-      "rationale": "Enrollment records show ages 12 to 18."
+      "rationale": "Enrollment records show ages 12 to 18.",
+      "question": null
      },
      {
       "kind": "other",
@@ -164,8 +306,10 @@
       "quote": "Applicants must have an annual operating budget under $2 million.",
       "requirement": "The applicant's annual operating budget is under $2 million.",
       "evidence_id": "EV-05",
+      "profile_field": null,
       "assessment": "met",
-      "rationale": "The Form 990 shows a budget below that figure."
+      "rationale": "The Form 990 shows a budget below that figure.",
+      "question": null
      }
     ],
     "match": {
@@ -174,6 +318,17 @@
      "section_no": 3,
      "quote": "No match is required."
     },
+    "deadlines": [
+     {
+      "label": "Application deadline",
+      "section_no": 4,
+      "quote": "Last cycle's deadline was the second Friday of March.",
+      "date_as_written": "the second Friday of March",
+      "time_as_written": null,
+      "kind": "anticipated"
+     }
+    ],
+    "required_materials": [],
     "unknowns": [
      {
       "topic": "Deadline",
@@ -201,8 +356,10 @@
       "quote": "Nonprofit organizations with a principal office in Harlow County may apply.",
       "requirement": "The applicant is a nonprofit with its principal office in Harlow County.",
       "evidence_id": "EV-04",
+      "profile_field": null,
       "assessment": "met",
-      "rationale": "The lease places the principal office at 418 Tannery Row, Harlow County."
+      "rationale": "The lease places the principal office at 418 Tannery Row, Harlow County.",
+      "question": null
      },
      {
       "kind": "other",
@@ -210,8 +367,10 @@
       "quote": "Applicants must have delivered public arts programming for at least two years.",
       "requirement": "The applicant has delivered public arts programming for at least two years.",
       "evidence_id": "EV-03",
+      "profile_field": null,
       "assessment": "unknown",
-      "rationale": "Enrollment records cover 2025-26 only. One year is shown, not two."
+      "rationale": "Enrollment records cover 2025-26 only. One year is shown, not two.",
+      "question": "What record of earlier programming does the council accept?"
      }
     ],
     "match": {
@@ -220,6 +379,17 @@
      "section_no": 3,
      "quote": "No match is required."
     },
+    "deadlines": [
+     {
+      "label": "Application deadline",
+      "section_no": 4,
+      "quote": "Applications are due Friday, February 26, 2027.",
+      "date_as_written": "Friday, February 26, 2027",
+      "time_as_written": null,
+      "kind": "date_only"
+     }
+    ],
+    "required_materials": [],
     "unknowns": [
      {
       "topic": "Program history",

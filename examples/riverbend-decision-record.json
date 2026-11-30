@@ -79,6 +79,7 @@
   "percent_bp": 2000,
   "basis": "total_project_cost",
   "basis_note": "Guidance v3, section 3",
+  "none_unsupported": false,
   "readings": [
    {
     "basis": "total_project_cost",
@@ -102,12 +103,97 @@
   }
  ],
  "questions_for_funder": [
-  "When is the applicant webinar?"
+  "When is the applicant webinar?",
+  "What documents show that the match is committed, and by what date must it be secured?"
+ ],
+ "dates_found": [
+  {
+   "label": "Application deadline",
+   "section_no": 5,
+   "quote": "Applications are due Friday, January 15, 2027.",
+   "date_as_written": "Friday, January 15, 2027",
+   "time_as_written": null,
+   "kind": "date_only",
+   "verified": true,
+   "date": "2027-01-15",
+   "refused": null,
+   "status": "confirmed"
+  },
+  {
+   "label": "Decisions",
+   "section_no": 5,
+   "quote": "Decisions are expected in April 2027.",
+   "date_as_written": "April 2027",
+   "time_as_written": null,
+   "kind": "anticipated",
+   "verified": true,
+   "date": null,
+   "refused": "not a full calendar date (day, month and year)",
+   "status": "tentative"
+  }
+ ],
+ "required_materials": [
+  {
+   "item": "Narrative, six pages at most",
+   "section_no": 4,
+   "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair.",
+   "verified": true,
+   "note": null
+  },
+  {
+   "item": "Program budget with a budget narrative",
+   "section_no": 4,
+   "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair.",
+   "verified": true,
+   "note": null
+  },
+  {
+   "item": "IRS determination letter",
+   "section_no": 4,
+   "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair.",
+   "verified": true,
+   "note": null
+  },
+  {
+   "item": "Most recent Form 990",
+   "section_no": 4,
+   "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair.",
+   "verified": true,
+   "note": null
+  },
+  {
+   "item": "Audited financial statements",
+   "section_no": 4,
+   "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair.",
+   "verified": true,
+   "note": null
+  },
+  {
+   "item": "Board roster with affiliations",
+   "section_no": 4,
+   "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair.",
+   "verified": true,
+   "note": null
+  },
+  {
+   "item": "Two letters of support",
+   "section_no": 4,
+   "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair.",
+   "verified": true,
+   "note": null
+  },
+  {
+   "item": "Match commitment letter signed by the board chair",
+   "section_no": 4,
+   "quote": "A narrative of no more than six pages, a program budget with a budget narrative, the IRS determination letter, the most recent Form 990, audited financial statements, a board roster with affiliations, two letters of support and a match commitment letter signed by the board chair.",
+   "verified": true,
+   "note": null
+  }
  ],
  "review": {
   "run_id": "recorded:example-review-v3",
   "model": "recorded-fixture",
-  "prompt_version": "eligibility-v1",
+  "prompt_version": "eligibility-v2",
   "mode": "recorded",
   "label": "Recorded example, not a live analysis"
  }
