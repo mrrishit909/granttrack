@@ -1,9 +1,9 @@
 // Secondary screens: notices with sources and the guidance viewer, the materials checklist with its printable export, records, 404.
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import fixture from "../fixtures/synthetic-case.json";
 import { ApiError, Word, api, fmtDate, fmtStamp, pct, usd, useApi, type DecisionSnapshot, type ExportSnapshot, type Feed, type MaterialsView, type OpportunityView, type Source } from "./api";
 import { Failure, Link, navigate, useApp } from "./main";
-import { Exports } from "./Season";
+import { Exports, OppColumn } from "./Season";
 
 const A = fixture.ids.riverbend;
 const Loading = ({ what }: { what: string }) => <div className="wrap"><p className="state loading" aria-busy="true">Loading {what}</p></div>;
@@ -25,6 +25,7 @@ export function Notices({ url }: { url: URL }) {
   const opp = useApi<OpportunityView>(`/api/opportunities/${encodeURIComponent(id)}${gv ? `?guidance_version=${encodeURIComponent(gv)}` : ""}`);
   const [msg, setMsg] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [feedMsg, setFeedMsg] = useState("");
   if (feed.error && !feed.data) return <Failure error={feed.error} retry={feed.reload} />;
   if (!feed.data) return <Loading what="notices" />;
   const refresh = async (source: string) => {
@@ -38,7 +39,18 @@ export function Notices({ url }: { url: URL }) {
     await Promise.all([feed.reload(), opp.reload()]);
     setBusy(false);
   };
+  const act = async (external: string, what: "save" | "dismiss" | "restore", title: string) => {
+    setBusy(true);
+    let m: string;
+    try {
+      feed.set(await api<Feed>(`/api/opportunities/${external}/${what}`, "POST"));
+      m = what === "save" ? `${title} saved. It can now be reviewed and planned.` : what === "dismiss" ? `${title} dismissed. It stays in the list below and can be restored.` : `${title} restored to the feed.`;
+      if (external === id) await opp.reload();
+    } catch (e) { m = (e as ApiError).message; }
+    setFeedMsg(m); say(m); setBusy(false);
+  };
   const v = opp.data;
+  const shown = feed.data.opportunities.filter((o) => !o.dismissed), gone = feed.data.opportunities.filter((o) => o.dismissed);
   return (
     <div className="wrap page">
       <h1 tabIndex={-1}>Notices and sources</h1>
@@ -58,18 +70,29 @@ export function Notices({ url }: { url: URL }) {
       </section>
 
       <section aria-labelledby="feed-h">
-        <h2 id="feed-h">Saved opportunities</h2>
-        {!feed.data.opportunities.length ? <p className="quiet">No notices in this workspace.</p> : (
+        <h2 id="feed-h">Funding feed</h2>
+        <p className="small" role="status" data-feed-msg>{feedMsg}</p>
+        {!shown.length ? <p className="quiet">Nothing in the feed. Check a source for updates, or restore a dismissed notice below.</p> : (
           <ul className="feed">
-            {feed.data.opportunities.map((o) => (
-              <li key={o.external_id} className={o.external_id === id ? "on" : undefined}>
+            {shown.map((o) => (
+              <li key={o.external_id} className={o.external_id === id ? "on" : undefined} data-feed={o.external_id}>
                 <p className="illus">{o.funder_name} · {o.external_id}</p>
                 <h3>{o.title}</h3>
                 <p className="small">{o.award_text}. Closes {o.deadline_date ? fmtDate(o.deadline_date, true) : "not stated"} <Status s={o.deadline_status} /> <span className="quiet">{o.deadline_note}</span></p>
-                <p className="small quiet">Notice v{o.version}{o.amendment_label ? ` (${o.amendment_label})` : ""}, {o.version_count} version{o.version_count === 1 ? "" : "s"} kept. {o.reviewed_version == null ? "Not reviewed." : o.reviewed_version === o.version ? "Eligibility reviewed." : `Review is stale: made on v${o.reviewed_version}.`} Decision: {o.decision ?? "none"}.</p>
-                <Link to={`/notices?id=${o.external_id}`} aria-current={o.external_id === id ? "page" : undefined}>Read the guidance<span className="sr"> for {o.title}</span></Link>
+                <p className="small quiet">Notice v{o.version}{o.amendment_label ? ` (${o.amendment_label})` : ""}, {o.version_count} version{o.version_count === 1 ? "" : "s"} kept. {o.saved ? <><strong>Saved.</strong> {o.reviewed_version == null ? "Not reviewed." : o.reviewed_version === o.version ? "Eligibility reviewed." : `Review is stale: made on v${o.reviewed_version}.`} Decision: {o.decision}.</> : "Not saved."}</p>
+                <p className="feed-acts">
+                  <Link to={`/notices?id=${o.external_id}`} aria-current={o.external_id === id ? "page" : undefined}>Read the guidance<span className="sr"> for {o.title}</span></Link>
+                  {!o.saved && <>
+                    <button type="button" className="btn" disabled={busy || !canEdit} onClick={() => void act(o.external_id, "save", o.title)}>Save<span className="sr"> {o.title}</span></button>
+                    <button type="button" className="btn" disabled={busy || !canEdit} onClick={() => void act(o.external_id, "dismiss", o.title)}>Dismiss<span className="sr"> {o.title}</span></button>
+                  </>}
+                </p>
               </li>))}
           </ul>)}
+        {gone.length > 0 && <>
+          <h3 className="sub">Dismissed</h3>
+          <ul className="dismissed">{gone.map((o) => <li key={o.external_id} data-dismissed={o.external_id}>{o.title}, {o.funder_name} <button type="button" className="btn" disabled={busy || !canEdit} onClick={() => void act(o.external_id, "restore", o.title)}>Restore<span className="sr"> {o.title}</span></button></li>)}</ul>
+        </>}
       </section>
 
       <section aria-labelledby="g-h" className="guidance">
@@ -94,6 +117,13 @@ export function Notices({ url }: { url: URL }) {
             </ol>
           </>}
       </section>
+
+      {v && (
+        <section aria-labelledby="rv-h" className="review">
+          <h2 id="rv-h">Eligibility review</h2>
+          {v.pursuit ? <div className="opp solo" data-opp={v.id}><OppColumn key={v.id} v={v as Parameters<typeof OppColumn>[0]["v"]} set={opp.set as never} reload={async () => { await Promise.all([opp.reload(), feed.reload()]); }} after={() => void feed.reload()} /></div>
+            : <div className="empty"><p><strong>Not saved yet.</strong> Save this opportunity from the feed above to review its eligibility against your evidence and record a decision.</p></div>}
+        </section>)}
     </div>
   );
 }
@@ -116,6 +146,12 @@ export function Checklist() {
     await m.reload();
     setMsg(text); say(text);
   };
+  const edit = async (row: MaterialsView["materials"][number], body: object, done: string) => {
+    let text: string;
+    try { const r = await api<{ materials: MaterialsView }>(`/api/materials/${row.id}`, "PATCH", { version: row.version, ...body }); m.set(r.materials); text = done; }
+    catch (e) { text = (e as ApiError).message; await m.reload(); }
+    setMsg(text); say(text);
+  };
   const d = m.data, st = d.deadline.confirmed ? "confirmed" : "tentative";
   return (
     <div className="wrap page">
@@ -130,8 +166,13 @@ export function Checklist() {
           <tbody>
             {d.materials.map((r) => (
               <tr key={r.id} data-material={r.id}>
-                <th scope="row"><span className="illus">{r.kind}</span>{r.title}{r.evidence && <span className="small quiet">On file: {r.evidence}</span>}</th>
-                <td data-label="Status"><span className={`verdict ${r.status === "in_hand" ? "v-met" : "v-unknown"}`}>{r.status_words}</span></td>
+                <th scope="row"><span className="illus">{r.kind}</span>{r.title}{r.evidence && <span className="small quiet">On file: {r.evidence}</span>}
+                  <Rename key={r.version} title={r.title} off={!canEdit} save={(title) => void edit(r, { title }, `Renamed to "${title}". Logged.`)} /></th>
+                <td data-label="Status">
+                  <select className={r.status === "in_hand" ? "confirmed" : "tentative"} aria-label={`Status of ${r.title}`} value={r.status} disabled={!canEdit} onChange={(e) => void edit(r, { status: e.target.value }, `${r.title}: status set to ${STATUS[e.target.value]}. Logged.`)}>
+                    {Object.entries(STATUS).map(([k, w]) => <option key={k} value={k}>{w}</option>)}
+                  </select>
+                </td>
                 <td data-label="Owner">
                   <select aria-label={`Owner for ${r.title}`} value={r.owner_id ?? ""} disabled={!canEdit} onChange={(e) => void assign(r, e.target.value)}>
                     <option value="">No owner</option>
@@ -148,6 +189,18 @@ export function Checklist() {
         <Exports externalId={A} />
       </section>
     </div>
+  );
+}
+
+const STATUS: Record<string, string> = { missing: "Missing", requested: "Requested", drafting: "Drafting", in_hand: "In hand" };
+function Rename({ title, off, save }: { title: string; off: boolean; save: (t: string) => void }) {
+  const [t, setT] = useState(title);
+  return (
+    <details className="rename">
+      <summary>Rename<span className="sr"> {title}</span></summary>
+      <label>Name <input type="text" maxLength={200} value={t} disabled={off} onChange={(e) => setT(e.target.value)} /></label>
+      <button type="button" className="btn" disabled={off || t.trim().length < 2 || t.trim() === title} onClick={() => save(t.trim())}>Save name</button>
+    </details>
   );
 }
 
@@ -181,64 +234,143 @@ export function PrintChecklist({ id }: { id: string }) {
   );
 }
 
-/* ---------- records: profile, evidence, decisions, activity, review runs ---------- */
+/* ---------- records: decision cards, activity, review runs ---------- */
 
-type Org = { profile: Record<string, string | number | null> | null; evidence: { id: string; kind: string; title: string; body: string }[] };
-type Decisions = { decisions: { id: string; external_id: string; opp_version: number; decision: string; decided_at: string; snapshot: DecisionSnapshot }[] };
+type Decisions = { decisions: { id: string; external_id: string; opp_version: number; current_version: number; stale: boolean; decision: string; decided_at: string; snapshot: DecisionSnapshot }[] };
 type Audit = { events: { id: number; at: string; action: string; subject: string; actor_name: string }[] };
 type Usage = { analysis_mode: string; live_available: boolean; jobs: { id: string; kind: string; status: string; mode: string; error: string | null; created_at: string; input: string }[]; calls: { runs: number } };
-const PROFILE: [string, string][] = [["legal_name", "Legal name"], ["entity_type", "Entity type"], ["principal_office", "Principal office"], ["service_area", "Where it works"], ["ages_served", "Ages served"], ["staff", "Staff"]];
-const ACTION: Record<string, string> = { "demo.start": "opened the sample", "demo.reset": "reset the sample", "demo.actor": "switched actor", "deadline.move": "moved the deadline for", "task.assign": "changed the owner of",
+const ACTION: Record<string, string> = { "demo.start": "opened the sample", "demo.reset": "reset the sample", "demo.actor": "switched actor", "deadline.move": "moved the deadline for", "task.assign": "changed the owner of", "task.update": "edited task",
+  "material.update": "edited checklist item", "match_line.update": "edited match line", "org.update": "edited the organization profile", "opportunity.save": "saved", "opportunity.dismiss": "dismissed", "opportunity.restore": "restored",
   "decision.record": "recorded a decision on", "pursuit.update": "changed reviewer inputs for", "source.refresh": "checked for updates from", "source.refresh_failed": "tried a refresh that failed from", "job.create": "started a review, run", "job.cancel": "cancelled run", "export.create": "created export" };
+const ELIG: Record<string, string> = { conflict: "Not eligible", clear: "Every rule met", not_reviewed: "Not reviewed", unresolved: "No rule failed" };
+const day = (iso: string) => new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" }).format(new Date(iso));
 
 export function Records() {
   const { session } = useApp();
-  const org = useApi<Org>("/api/org"), dec = useApi<Decisions>("/api/decisions"), log = useApi<Audit>("/api/audit"), use = useApi<Usage>("/api/usage");
-  const firstErr = org.error ?? dec.error ?? log.error ?? use.error;
-  if (firstErr && !(org.data && dec.data && log.data && use.data)) return <Failure error={firstErr} retry={() => Promise.all([org.reload(), dec.reload(), log.reload(), use.reload()])} />;
-  if (!org.data || !dec.data || !log.data || !use.data) return <Loading what="records" />;
+  const dec = useApi<Decisions>("/api/decisions"), log = useApi<Audit>("/api/audit"), use = useApi<Usage>("/api/usage");
+  const firstErr = dec.error ?? log.error ?? use.error;
+  if (firstErr && !(dec.data && log.data && use.data)) return <Failure error={firstErr} retry={() => Promise.all([dec.reload(), log.reload(), use.reload()])} />;
+  if (!dec.data || !log.data || !use.data) return <Loading what="records" />;
   return (
     <div className="wrap page">
-      <h1 tabIndex={-1}>Records</h1>
+      <h1 tabIndex={-1}>Decision records</h1>
+      <p>Each record is a snapshot taken when the decision was made: the rules with their evidence, then strategic fit and staff readiness as separate judgments. A record is never edited. A change of mind is a new record.</p>
+      {!dec.data.decisions.length ? (
+        <div className="empty first">
+          <p><strong>No decisions recorded yet.</strong> A decision starts with the eligibility review: it sets each rule in the guidance beside the evidence you hold. Three Counties has not been reviewed.</p>
+          <p><Link className="go" to="/season">Go to the eligibility review</Link></p>
+        </div>
+      ) : (
+        <ol className="cards">
+          {dec.data.decisions.map((d) => { const s = d.snapshot; return (
+            <li key={d.id} className={`card ${d.decision}`} data-record={d.id}>
+              <header>
+                <p className="card-date">{day(s.decided_at)}</p>
+                <h2><span className={`verdict ${d.decision === "pursue" ? "v-met" : d.decision === "pass" ? "v-not" : "v-unknown"}`}>{d.decision[0]!.toUpperCase() + d.decision.slice(1)}</span> {s.opportunity.title}</h2>
+                <p className="small">Decided by <strong>{s.decided_by}</strong>, {fmtStamp(s.decided_at)}. {s.opportunity.funder}. Made against notice v{s.opportunity.version}{s.opportunity.amendment_label ? ` (${s.opportunity.amendment_label})` : ""}. Record {d.id.slice(0, 8)}.</p>
+                {d.stale && <p className="stale-note" data-stale-record><strong>Stale.</strong> The notice is now v{d.current_version}. This record still shows what was known at v{d.opp_version}; review the current version and record a new decision.</p>}
+                {s.review?.label && <p className="recorded">{s.review.label}</p>}
+                {s.reason && <p className="small">Reason given: {s.reason}</p>}
+              </header>
+              <div className="assess">
+                <section aria-label="Eligibility">
+                  <h3>Eligibility</h3>
+                  <p><strong>{ELIG[s.eligibility.state]}</strong>{s.eligibility.state === "unresolved" ? `, ${s.eligibility.unknown} unknown open` : ""}{s.eligibility.review_stale ? " (the review was already stale)" : ""}.</p>
+                  <ul>{s.eligibility.conditions.map((c, n) => <li key={n}><span className={`verdict ${c.verdict === "met" ? "v-met" : c.verdict === "not_met" ? "v-not" : "v-unknown"}`}>{c.verdict === "met" ? "Met" : c.verdict === "not_met" ? "Not met" : "Unknown"}</span> {c.requirement} {c.passage_verified ? "" : "(passage not verified) "}<span className="quiet">{c.evidence ? `Evidence: ${c.evidence}.` : "No evidence on file."}</span></li>)}</ul>
+                </section>
+                <section aria-label="Strategic fit">
+                  <h3>Strategic fit</h3>
+                  <p><strong>{s.strategic_fit?.score != null ? `${s.strategic_fit.score} of 100` : "Not scored"}</strong>{s.strategic_fit && !s.strategic_fit.applied ? ", not applied: an eligibility rule was not met" : ""}.</p>
+                  {s.strategic_fit?.note && <p className="small quiet">{s.strategic_fit.note}</p>}
+                </section>
+                <section aria-label="Staff readiness">
+                  <h3>Staff readiness</h3>
+                  <p><strong>{s.staff_readiness?.level ? s.staff_readiness.level[0]!.toUpperCase() + s.staff_readiness.level.slice(1).replace("_", " ") : "Not assessed"}</strong>.</p>
+                  {s.staff_readiness?.note && <p className="small quiet">{s.staff_readiness.note}</p>}
+                  {s.staff_readiness?.plan && s.staff_readiness.plan.total > 0 && <p className="small quiet">Plan at the time: {s.staff_readiness.plan.over} tasks in over-capacity weeks, {s.staff_readiness.plan.unowned} without an owner.</p>}
+                </section>
+              </div>
+              <dl className="card-foot">
+                <div><dt>Match</dt>
+                  <dd>{!s.match || s.match.status === "no_match_required" ? "No match required." : s.match.status === "pending_clarification"
+                    ? <>Pending clarification. {pct(s.match.percent_bp)} on {usd(s.match.grant_cents)}: {s.match.readings.map((r) => `${usd(r.match_cents)} if measured on ${r.basis === "grant_amount" ? "the grant amount" : "total project cost"}`).join(", or ")}.</>
+                    : <>{usd(s.match.readings[0]!.match_cents)} on a total project cost of {usd(s.match.readings[0]!.total_cents)}. Source: {s.match.basis_note}.</>}</dd></div>
+                <div><dt>Open unknowns</dt><dd>{s.unknowns.length ? <ul>{s.unknowns.map((u) => <li key={u.topic}><strong>{u.topic}.</strong> {u.why}</li>)}</ul> : "None."}</dd></div>
+                {s.deadline && <div><dt>Deadline then</dt><dd>{fmtDate(s.deadline.date, true)} <Status s={s.deadline.status as "confirmed" | "tentative"} /></dd></div>}
+              </dl>
+            </li>); })}
+        </ol>)}
       <div className="cols">
-        <section aria-labelledby="d-h" className="wide">
-          <h2 id="d-h">Decision records</h2>
-          <p className="small quiet">Each record is a snapshot taken when the decision was made. It is never edited: a change of mind is a new record.</p>
-          {!dec.data.decisions.length ? <p className="quiet">No decisions recorded yet. Record one from the Season screen.</p> : (
-            <ol className="records">
-              {dec.data.decisions.map((d) => { const s = d.snapshot; return (
-                <li key={d.id} data-record={d.id}>
-                  <h3><span className={`verdict ${d.decision === "pursue" ? "v-met" : d.decision === "pass" ? "v-not" : "v-unknown"}`}>{d.decision[0]!.toUpperCase() + d.decision.slice(1)}</span> {s.opportunity.title}</h3>
-                  <p className="small">{s.decided_by}, {fmtStamp(s.decided_at)}. {s.opportunity.funder}, notice v{s.opportunity.version}. Record {d.id.slice(0, 8)}.</p>
-                  {s.review?.label && <p className="recorded">{s.review.label}</p>}
-                  <dl className="three">
-                    <dt>Eligibility</dt>
-                    <dd>{s.eligibility.state === "conflict" ? "Not eligible" : s.eligibility.state === "clear" ? "Every rule met" : s.eligibility.state === "not_reviewed" ? "Not reviewed" : `No rule failed, ${s.eligibility.unknown} unknown open`}{s.eligibility.review_stale ? " (review was stale)" : ""}.
-                      <ul>{s.eligibility.conditions.map((c, n) => <li key={n}>{c.verdict === "met" ? "Met" : c.verdict === "not_met" ? "Not met" : "Unknown"}: {c.requirement} {c.passage_verified ? "" : "(passage not verified) "}<span className="quiet">{c.evidence ? `Evidence: ${c.evidence}.` : "No evidence on file."}</span></li>)}</ul></dd>
-                    <dt>Strategic fit</dt><dd>{s.strategic_fit?.score ?? "Not scored"}{s.strategic_fit?.score != null ? " of 100" : ""}{s.strategic_fit && !s.strategic_fit.applied ? ", not applied: an eligibility rule was not met" : ""}.</dd>
-                    <dt>Staff readiness</dt><dd>{s.staff_readiness?.level ? s.staff_readiness.level.replace("_", " ") : "Not assessed"}{s.staff_readiness?.plan ? `. Plan at the time: ${s.staff_readiness.plan.over} tasks in over-capacity weeks, ${s.staff_readiness.plan.unowned} without an owner` : ""}.</dd>
-                    <dt>Match</dt>
-                    <dd>{!s.match || s.match.status === "no_match_required" ? "No match required." : s.match.status === "pending_clarification"
-                      ? <>Pending clarification. {pct(s.match.percent_bp)} on {usd(s.match.grant_cents)}: {s.match.readings.map((r) => `${usd(r.match_cents)} if measured on ${r.basis === "grant_amount" ? "the grant amount" : "total project cost"}`).join(", or ")}.</>
-                      : <>{usd(s.match.readings[0]!.match_cents)} on a total project cost of {usd(s.match.readings[0]!.total_cents)}. Source: {s.match.basis_note}.</>}</dd>
-                    {s.unknowns.length > 0 && <><dt>Open unknowns</dt><dd>{s.unknowns.map((u) => u.topic).join(", ")}.</dd></>}
-                  </dl>
-                </li>); })}
-            </ol>)}
-        </section>
-        <section aria-labelledby="o-h">
-          <h2 id="o-h">Organization profile</h2>
-          {org.data.profile ? <dl className="facts-dl">{PROFILE.map(([k, label]) => <div key={k}><dt>{label}</dt><dd>{org.data!.profile![k]}</dd></div>)}</dl> : <p className="quiet">No profile yet.</p>}
-          <h2>Evidence records</h2>
-          <ul className="evidence">{org.data.evidence.map((e) => <li key={e.id}><span className="illus">{e.id} · {e.kind}</span><b>{e.title}</b><span className="small">{e.body}</span></li>)}</ul>
-        </section>
         <section aria-labelledby="a-h">
           <h2 id="a-h">Activity</h2>
-          <ol className="log">{log.data.events.map((e) => <li key={e.id}><span className="quiet">{fmtStamp(e.at)}</span> {e.actor_name} {ACTION[e.action] ?? e.action} <span className="quiet">{e.action.startsWith("demo.") ? "" : e.subject.slice(0, 24)}</span></li>)}</ol>
-          <h2>Review runs</h2>
+          <ol className="log">{log.data.events.map((e) => <li key={e.id}><span className="quiet">{fmtStamp(e.at)}</span> {e.actor_name} {ACTION[e.action] ?? e.action} <span className="quiet">{e.action.startsWith("demo.") || e.action === "org.update" ? "" : e.subject.slice(0, 24)}</span></li>)}</ol>
+        </section>
+        <section aria-labelledby="u-h">
+          <h2 id="u-h">Review runs</h2>
           <p className="small">{use.data.live_available ? "Live review is on for this workspace." : `Live review is off in the sample. ${session!.recorded_label}: reviews here replay a committed recording through the same checks a live result gets.`} Paid calls from this workspace: {use.data.calls.runs}.</p>
           {!use.data.jobs.length ? <p className="quiet small">No review has been run in this workspace.</p>
             : <ul className="log">{use.data.jobs.map((j) => <li key={j.id}><span className="quiet">{fmtStamp(j.created_at)}</span> {j.mode} review of {(JSON.parse(j.input) as { external_id: string }).external_id}: {j.status}{j.error ? ` (${j.error})` : ""}</li>)}</ul>}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- organization: the profile the review reads, the reminder time zone, evidence records ---------- */
+
+type Profile = { legal_name: string; entity_type: string | null; principal_office: string | null; service_area: string | null; ages_served: string | null; staff: string | null; summary: string | null; time_zone: string; version: number };
+type Org = { profile: Profile | null; evidence: { id: string; kind: string; title: string; body: string }[] };
+const FIELDS: [keyof Profile, string][] = [["legal_name", "Legal name"], ["entity_type", "Entity type"], ["principal_office", "Principal office"], ["service_area", "Where it works"], ["ages_served", "Ages served"], ["staff", "Staff"], ["summary", "Summary"]];
+const ZONES = ["America/New_York", "America/Chicago", "America/Denver", "America/Phoenix", "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu", "UTC"];
+
+export function Organization() {
+  const { say, canEdit, readOnlyWhy, reload } = useApp();
+  const org = useApi<Org>("/api/org");
+  const [form, setForm] = useState<Profile | null>(null);
+  const [msg, setMsg] = useState("");
+  const [bad, setBad] = useState("");
+  useEffect(() => { if (org.data?.profile) setForm(org.data.profile); }, [org.data]);
+  if (org.error && !org.data) return <Failure error={org.error} retry={org.reload} />;
+  if (!org.data) return <Loading what="the organization" />;
+  const cur = org.data.profile;
+  if (!cur || !form) return <div className="wrap page"><h1 tabIndex={-1}>Organization profile</h1><div className="empty first"><p><strong>No profile yet.</strong> The eligibility review needs one to compare against the guidance.</p></div></div>;
+  const dirty = (Object.keys(form) as (keyof Profile)[]).filter((k) => k !== "version" && (form[k] ?? "") !== (cur[k] ?? ""));
+  const save = async () => {
+    try {
+      const r = await api<{ profile: Profile }>("/api/org", "PATCH", { version: cur.version, ...Object.fromEntries(dirty.map((k) => [k, form[k]])) });
+      org.set({ ...org.data!, profile: r.profile });
+      const m = `Profile saved${dirty.includes("time_zone") ? `. Reminders now fall at 09:00 in ${r.profile.time_zone}` : ""}. Logged.`;
+      setMsg(m); setBad(""); say(m);
+      if (dirty.includes("time_zone")) void reload();
+    } catch (e) { setBad((e as ApiError).message); setMsg(""); say((e as ApiError).message); if ((e as ApiError).status === 409) void org.reload(); }
+  };
+  return (
+    <div className="wrap page">
+      <h1 tabIndex={-1}>Organization profile</h1>
+      <p>The eligibility review compares each funder rule with this profile and the evidence records below. Keep it to what you can show on paper.</p>
+      <div className="cols">
+        <section aria-labelledby="p-h">
+          <h2 id="p-h">Profile</h2>
+          <form className="profile" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+            {FIELDS.map(([k, label]) => (
+              <label key={k}>{label}<input type="text" maxLength={k === "summary" ? 500 : 200} value={(form[k] as string | null) ?? ""} disabled={!canEdit} onChange={(e) => setForm({ ...form, [k]: e.target.value })} /></label>))}
+            <label>Time zone for reminders
+              <select value={form.time_zone} disabled={!canEdit} onChange={(e) => setForm({ ...form, time_zone: e.target.value })}>
+                {[...new Set([cur.time_zone, ...ZONES])].map((z) => <option key={z} value={z}>{z}</option>)}
+              </select>
+            </label>
+            <p className="small quiet">Reminders are set only from confirmed deadlines, at 09:00 in this zone, seven days and one day before. A deadline itself is a date and has no time.</p>
+            <button type="submit" className="btn" disabled={!canEdit || !dirty.length || form.legal_name.trim().length < 2}>Save profile</button>
+            {!canEdit ? <p className="small why">{readOnlyWhy}</p> : !dirty.length ? <p className="small why">Nothing has changed.</p> : null}
+            <p className="small" role="status" data-msg>{msg}</p>
+            {bad && <p className="flag" role="alert">{bad}</p>}
+          </form>
+        </section>
+        <section aria-labelledby="e-h">
+          <h2 id="e-h">Evidence records</h2>
+          <p className="small quiet">Reusable across opportunities. A rule counts as met only when one of these records shows it.</p>
+          {!org.data.evidence.length ? <p className="quiet">No evidence records yet.</p>
+            : <ul className="evidence">{org.data.evidence.map((e) => <li key={e.id}><span className="illus">{e.id} · {e.kind}</span><b>{e.title}</b><span className="small">{e.body}</span></li>)}</ul>}
         </section>
       </div>
     </div>

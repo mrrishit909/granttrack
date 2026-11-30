@@ -28,6 +28,9 @@ for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844]] as cons
       await expect(page.locator('[data-opp="TCAT-NSG-2027"] .opp-msg')).toContainText("Recorded review finished");
       await page.getByRole("button", { name: "Create export" }).click();
       await expect(page.locator("[data-export]")).toHaveCount(1);
+      await page.locator('[data-opp="TCAT-NSG-2027"]').getByRole("radio", { name: "Pass" }).check();
+      await page.locator('[data-opp="TCAT-NSG-2027"]').getByRole("button", { name: "Record decision" }).click();
+      await expect(page.locator('[data-opp="TCAT-NSG-2027"] [data-last]')).toBeVisible();
       await page.screenshot({ path: `evidence/season-full-${w}x${h}.png`, fullPage: true });
       await page.locator('[data-opp="TCAT-NSG-2027"]').scrollIntoViewIfNeeded();
       await page.screenshot({ path: `evidence/season-desk-${w}x${h}.png` });
@@ -36,7 +39,7 @@ for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844]] as cons
       await expect(page.getByRole("dialog")).toBeVisible();
       await page.screenshot({ path: `evidence/task-sheet-${w}x${h}.png` });
       await page.keyboard.press("Escape");
-      for (const p of ["notices", "checklist", "records"]) {
+      for (const p of ["notices", "checklist", "records", "organization", "pricing"]) {
         await page.goto(`/${p}`);
         await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
         await expect(page.locator("main [aria-busy]")).toHaveCount(0);
@@ -48,6 +51,30 @@ for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844]] as cons
       await page.screenshot({ path: `evidence/print-${w}x${h}.png`, fullPage: true });
       await page.goto("/no-such-page");
       await page.screenshot({ path: `evidence/404-${w}x${h}.png` });
+      // Operational states, each reached through the real code path.
+      // Error with retry: the plan request fails once; "Try again" then loads it.
+      await page.route("**/api/pursuits/*/plan", (r) => r.abort());
+      await page.goto("/season");
+      await expect(page.getByRole("heading", { name: "This did not load" })).toBeVisible();
+      await page.screenshot({ path: `evidence/state-error-${w}x${h}.png` });
+      await page.unroute("**/api/pursuits/*/plan");
+      await page.getByRole("button", { name: "Try again" }).click();
+      await expect(page.locator(".dl legend")).toContainText("2027");
+      // Loading: the same request held open.
+      let release = () => {};
+      await page.route("**/api/pursuits/*/plan", async (r) => { await new Promise<void>((ok) => { release = ok; }); await r.continue(); });
+      await page.goto("/season");
+      await expect(page.getByText("Loading the season")).toBeVisible();
+      await page.screenshot({ path: `evidence/state-loading-${w}x${h}.png` });
+      release();
+      await expect(page.locator(".dl legend")).toContainText("2027");
+      await page.unroute("**/api/pursuits/*/plan");
+      // Empty: a reset workspace has no decision records.
+      await page.goto("/records");
+      if (w < 768) await page.locator(".menu summary").click();
+      await page.getByRole("button", { name: "Reset sample" }).click();
+      await expect(page.getByText("No decisions recorded yet.")).toBeVisible();
+      await page.screenshot({ path: `evidence/state-empty-${w}x${h}.png` });
     }
   });
 }

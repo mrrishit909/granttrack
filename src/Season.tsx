@@ -25,6 +25,7 @@ export function Season() {
   const [more, setMore] = useState(false);
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
+  const [quiet, setQuiet] = useState(false);
   const [dlgMsg, setDlgMsg] = useState("");
   const busy = useRef(false);
 
@@ -55,7 +56,7 @@ export function Season() {
     const r = await api<{ imported: { external_id: string; version: number; amendment_label: string | null }[] }>("/api/sources/synthetic/refresh", "POST");
     const m = r.imported.length ? `${r.imported.length} new notice version imported: ${r.imported.map((i) => `${i.amendment_label ?? "version " + i.version}`).join(", ")}. Reviews made on the earlier version are now marked stale.`
       : "No new versions. The snapshot is up to date.";
-    setNote(m); say(m);
+    setNote(m); setQuiet(false); say(m);
     await Promise.all([plan.reload(), a.reload(), b.reload(), feed.reload()]);
   });
   const assign = (id: string, member: string | null) => guarded(async () => {
@@ -64,6 +65,13 @@ export function Season() {
       plan.set(r.plan);
       const m = `Owner set to ${member ? p.lanes.find((l) => l.id === member)?.name : "no owner"}. Logged.`;
       setDlgMsg(m); say(m);
+    } catch (e) { setDlgMsg((e as ApiError).message); throw e; }
+  });
+  const edit = (id: string, body: object) => guarded(async () => {
+    try {
+      const r = await api<{ plan: PlanView }>(`/api/tasks/${id}`, "PATCH", { version: p.task_versions[id], ...body });
+      plan.set(r.plan);
+      setDlgMsg("Task saved. Logged."); say(`Task saved. ${r.plan.sentence}`);
     } catch (e) { setDlgMsg((e as ApiError).message); throw e; }
   });
   const closeTask = () => {
@@ -79,14 +87,15 @@ export function Season() {
     <div className="wrap">
       <div className="band">
         <div className="what">
-          <p className="illus">{session!.workspace.name}, Harlow County</p>
+          <p className="illus long">{session!.workspace.name}, Harlow County</p>
           <h1 tabIndex={-1}>Riverbend: {p.title.replace(/, 2027 cycle$/, "")}</h1>
-          <p className="small quiet">{usd(p.grant_requested_cents)} requested. Notice v{p.opp_version}{p.amendment_label ? `, ${p.amendment_label}, posted ${fmtDate(p.posted_date!, true)}` : ""}. {session!.workspace.today_is_sample ? "Sample today" : "Today"}: {fmtDate(pl.today, true)}.</p>
-          <p className="small srcline">
-            {src ? <>Snapshot synced {fmtDate(src.last_ok_at!.slice(0, 10), true)}, {src.age_days === 0 ? "today" : `${src.age_days} days ago`}. </> : null}
-            <button type="button" className="linkbtn" onClick={() => void check()}>Check for updates</button>
-          </p>
-          {note && <p className="small" data-note>{note}</p>}
+          <p className="small quiet">{usd(p.grant_requested_cents)} requested. Notice v{p.opp_version}{p.amendment_label ? <>, {p.amendment_label}<span className="long">, posted {fmtDate(p.posted_date!, true)}</span></> : ""}. {session!.workspace.today_is_sample ? "Sample today" : "Today"}: {fmtDate(pl.today, true)}. <button type="button" className="linkbtn" onClick={() => void check()}>Check for updates</button></p>
+          {/* One line for source state and import results. It can be dismissed; the next check brings it back. */}
+          {!quiet && (note || src) && (
+            <p className="small statusline" data-status>
+              <span role="status">{note || <>Snapshot synced {fmtDate(src!.last_ok_at!.slice(0, 10), true)}, {src!.age_days === 0 ? "today" : `${src!.age_days} days ago`}.</>}</span>
+              <button type="button" className="dismiss" onClick={() => setQuiet(true)}>Dismiss<span className="sr"> this notice</span></button>
+            </p>)}
         </div>
         <fieldset className="dl">
           <legend>
@@ -123,7 +132,7 @@ export function Season() {
       )}
 
       <div className="tools">
-        <h2>Workback, {fmtDate(pl.view_start).slice(4)} to {fmtDate(addDays(pl.view_start, 69), true).slice(4)}</h2>
+        <h2>Workback<span className="long">, {fmtDate(pl.view_start).slice(4)} to {fmtDate(addDays(pl.view_start, 69), true).slice(4)}</span></h2>
         <span className="legend" aria-hidden="true"><span className="confirmed">Confirmed</span><span className="tentative">Tentative</span></span>
         <button type="button" className="btn" aria-pressed={view === "calendar"} onClick={() => { setView("calendar"); say("Calendar view."); }}>Calendar</button>
         <button type="button" className="btn" aria-pressed={view === "agenda"} onClick={() => { setView("agenda"); say("Agenda view."); }}>Agenda</button>
@@ -136,11 +145,11 @@ export function Season() {
         </div>
       ) : <div className="agenda"><Agenda plan={pl} lanes={p.lanes} live={live} /></div>}
       <p className="small remind">
-        {p.reminders.length ? <>Reminders for {session!.member.display_name} ({p.time_zone}): {p.reminders.map((r) => `${fmtDate(r.date)} at ${r.local_time}`).join(", ")}.</>
+        {p.reminders.length ? <>Reminders ({p.time_zone}, the workspace time zone): {p.reminders.map((r) => `${fmtDate(r.date)} at ${r.local_time}`).join(", ")}.</>
           : pl.confirmed ? "No reminders left before this deadline." : "No reminders while the deadline is tentative. Reminders are set only from a confirmed date."}
       </p>
 
-      <TaskDialog p={p} id={open} msg={dlgMsg} off={off} why={readOnlyWhy} onClose={closeTask} onAssign={(m) => void assign(open!, m)} />
+      <TaskDialog p={p} id={open} msg={dlgMsg} off={off} why={readOnlyWhy} onClose={closeTask} onAssign={(m) => void assign(open!, m)} onSave={(body) => void edit(open!, body)} />
 
       <div className="desk">
         <div className="elig">
@@ -168,7 +177,51 @@ export function Season() {
 
 /* ---------- task sheet: a modal dialog, a bottom sheet on a phone ---------- */
 
-function TaskDialog({ p, id, msg, off, why, onClose, onAssign }: { p: PlanView; id: string | null; msg: string; off: boolean; why: string | null; onClose: () => void; onAssign: (member: string | null) => void }) {
+type TaskItem = PlanView["plan"]["items"][number];
+// Hours and schedule. A task either follows the deadline by an offset or sits on a fixed date; switching is an explicit choice.
+function TaskForm({ i, off, onSave }: { i: TaskItem; off: boolean; onSave: (body: object) => void }) {
+  const [hours, setHours] = useState(String(i.hours));
+  const [kind, setKind] = useState(i.fixed ? "fixed" : "offset");
+  const [offset, setOffset] = useState(String(i.offset_days ?? 7));
+  const [date, setDate] = useState(i.date);
+  const [status, setStatus] = useState<string>(i.fixed ? i.status : "confirmed");
+  const [bad, setBad] = useState("");
+  const save = () => {
+    const h = Number(hours), o = Number(offset), body: Record<string, unknown> = {};
+    if (!Number.isInteger(h) || h < 1 || h > 80) return setBad("Hours is a whole number from 1 to 80.");
+    if (kind === "offset" && (offset === "" || !Number.isInteger(o) || o < -60 || o > 365)) return setBad("Days before the deadline is a whole number. Use a negative number for after the deadline.");
+    if (kind === "fixed" && !isDateOnly(date)) return setBad("Choose a date.");
+    if (h !== i.hours) body.hours = h;
+    if (kind === "offset" && (i.fixed || o !== i.offset_days)) body.schedule = { kind, offset_days: o };
+    if (kind === "fixed" && (!i.fixed || date !== i.date || status !== i.status)) body.schedule = { kind, fixed_date: date, fixed_status: status };
+    setBad("");
+    if (Object.keys(body).length) onSave(body); else setBad("Nothing has changed.");
+  };
+  return (
+    <div className="task-form">
+      <label htmlFor="task-hours">Hours</label>
+      <input id="task-hours" type="number" min={1} max={80} step={1} inputMode="numeric" value={hours} disabled={off} onChange={(e) => setHours(e.target.value)} />
+      <label htmlFor="task-kind">Schedule</label>
+      <select id="task-kind" value={kind} disabled={off} onChange={(e) => setKind(e.target.value)}>
+        <option value="offset">Follows the funder deadline</option>
+        <option value="fixed">Fixed date, does not move</option>
+      </select>
+      {kind === "offset" ? <>
+        <label htmlFor="task-offset">Days before the deadline</label>
+        <input id="task-offset" type="number" min={-60} max={365} step={1} inputMode="numeric" value={offset} disabled={off} onChange={(e) => setOffset(e.target.value)} />
+      </> : <>
+        <label htmlFor="task-date">Date</label>
+        <input id="task-date" type="date" value={date} disabled={off} onChange={(e) => setDate(e.target.value)} />
+        <label htmlFor="task-status">This date is</label>
+        <select id="task-status" value={status} disabled={off} onChange={(e) => setStatus(e.target.value)}><option value="confirmed">Confirmed</option><option value="tentative">Tentative</option></select>
+      </>}
+      {bad && <p className="flag" role="alert">{bad}</p>}
+      <button type="button" className="btn" disabled={off} onClick={save}>Save task</button>
+    </div>
+  );
+}
+
+function TaskDialog({ p, id, msg, off, why, onClose, onAssign, onSave }: { p: PlanView; id: string | null; msg: string; off: boolean; why: string | null; onClose: () => void; onAssign: (member: string | null) => void; onSave: (body: object) => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { const d = ref.current!; if (id && !d.open) d.showModal(); if (!id && d.open) d.close(); }, [id]);
   const i = p.plan.items.find((x) => x.id === id);
@@ -187,6 +240,7 @@ function TaskDialog({ p, id, msg, off, why, onClose, onAssign }: { p: PlanView; 
           <option value="">No owner</option>
           {p.lanes.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
         </select>
+        <TaskForm key={`${i.id}-${p.task_versions[i.id]}`} i={i} off={off} onSave={onSave} />
         {off && <p className="small why">{why}</p>}
         <p className="small dlg-msg" role="status">{msg}</p>
         <button type="button" className="btn" onClick={() => ref.current?.close()}>Close</button>
@@ -200,7 +254,7 @@ function TaskDialog({ p, id, msg, off, why, onClose, onAssign }: { p: PlanView; 
 const KIND: Record<string, string> = { entity_type: "Entity type", geography: "Geography", population: "Who is served", match: "Match", other: "Other rule" };
 const VERDICT = { met: ["Met", "v-met"], not_met: ["Not met", "v-not"], unknown: ["Unknown", "v-unknown"] } as const;
 
-function OppColumn({ v, set, reload, after }: { v: Opp; set: (d: Opp) => void; reload: () => Promise<void>; after: () => void }) {
+export function OppColumn({ v, set, reload, after }: { v: Opp; set: (d: Opp) => void; reload: () => Promise<void>; after: () => void }) {
   const { session, say, canEdit, readOnlyWhy } = useApp();
   const cur = v.current, rv = v.review, id = v.id;
   const [busy, setBusy] = useState(false);
@@ -214,7 +268,7 @@ function OppColumn({ v, set, reload, after }: { v: Opp; set: (d: Opp) => void; r
 
   const finish = async (job: Job) => {
     while (job.status === "queued" || job.status === "running") { await sleep(400); job = (await api<{ job: Job }>(`/api/jobs/${job.id}`)).job; }
-    if (job.status !== "reviewable") throw new ApiError(0, job.error ?? "failed", `The review did not finish (${job.error ?? job.status}). Nothing was stored. You can run it again.`);
+    if (job.status !== "reviewable") throw new ApiError(0, job.error ?? "failed", job.next_action ?? `The review was ${job.status}. Nothing was stored. You can run it again.`);
     const r = JSON.parse(job.result!) as { conditions: number; not_met: number; unknown: number; unverified: number };
     await reload();
     tell(`${job.mode === "recorded" ? "Recorded review" : "Review"} finished: ${r.conditions} conditions, ${r.not_met} not met, ${r.unknown} unknown, ${r.unverified} with a passage that could not be verified.`);
@@ -366,6 +420,10 @@ function MatchPanel({ v, set, after }: { v: Opp; set: (d: Opp) => void; after: (
     void patch(confirming ? { match_basis: basis, match_basis_note: note.trim() } : { match_basis: basis },
       confirming ? `Basis confirmed: ${pct(pu.match_percent_bp)} of ${BASIS[basis]}.` : "Basis set back to not confirmed. Both readings are shown.");
   };
+  const patchLine = async (id: string, version: number, body: object, done: string) => {
+    try { const r = await api<{ opportunity: Opp }>(`/api/match-lines/${id}`, "PATCH", { version, ...body }); set({ ...r.opportunity, analysis_mode: v.analysis_mode }); setMsg(done); setBad(""); say(done); }
+    catch (e) { setBad((e as ApiError).message); say((e as ApiError).message); }
+  };
   const pending = m.status === "pending_clarification";
   return (
     <form className="match" onSubmit={(e) => e.preventDefault()} data-match={m.status}>
@@ -407,14 +465,46 @@ function MatchPanel({ v, set, after }: { v: Opp; set: (d: Opp) => void; after: (
       <h3 className="lines-h">Match sources, checked against 2 CFR 200.306(b)</h3>
       <ul className="lines">
         {m.lines.map((l) => (
-          <li key={l.id} data-line={l.state}>
+          <li key={l.id} data-line={l.state} data-line-id={l.id}>
             <span className="line-top"><span>{l.label}</span><b>{usd(l.amount_cents)}</b></span>
             <span className={`verdict ${l.state === "counted" ? "v-met" : l.state === "excluded" ? "v-not" : "v-unknown"}`}>{LINE[l.state]}</span>{" "}
-            <span className="quiet">{l.reasons.join(". ")}{l.reasons.length ? ". " : ""}{(l as { note?: string | null }).note}</span>
+            <span className="quiet">{l.reasons.join(". ")}{l.reasons.length ? ". " : ""}{(l as LineRow).note}</span>
+            <LineEditor key={(l as LineRow).version} l={l as LineRow} off={!canEdit} save={(body, done) => void patchLine(l.id, (l as LineRow).version, body, done)} />
           </li>))}
       </ul>
       <p className="small">Counted {usd(m.counted_cents)}. Awaiting confirmation {usd(m.pending_cents)}. Excluded {usd(m.excluded_cents)}.</p>
     </form>
+  );
+}
+
+type LineRow = NonNullable<Opp["match"]>["lines"][number] & { version: number; note: string | null };
+const TRI = [["", "Not confirmed yet"], ["yes", "Yes"], ["no", "No"]] as const;
+const toTri = (v: boolean | null) => (v == null ? "" : v ? "yes" : "no"), fromTri = (s: string) => (s === "" ? null : s === "yes");
+const CHECKS = [["verifiable", "Verifiable from our records"], ["not_other_federal", "Not counted on another federal award"], ["non_federal_source", "Not paid from federal funds"]] as const;
+
+function LineEditor({ l, off, save }: { l: LineRow; off: boolean; save: (body: object, done: string) => void }) {
+  const [amount, setAmount] = useState(String(l.amount_cents / 100));
+  const [checks, setChecks] = useState({ verifiable: toTri(l.verifiable), not_other_federal: toTri(l.not_other_federal), non_federal_source: toTri(l.non_federal_source) });
+  const [bad, setBad] = useState("");
+  const submit = () => {
+    const cents = Math.round(Number(amount) * 100);
+    if (amount === "" || !(cents >= 0)) return setBad("Enter an amount of 0 or more.");
+    setBad("");
+    save({ amount_cents: cents, verifiable: fromTri(checks.verifiable), not_other_federal: fromTri(checks.not_other_federal), non_federal_source: fromTri(checks.non_federal_source) }, `${l.label}: saved and recounted.`);
+  };
+  return (
+    <details className="line-edit">
+      <summary>Edit amount and checks<span className="sr"> for {l.label}</span></summary>
+      <label htmlFor={`amt-${l.id}`}>Amount (USD)</label>
+      <input id={`amt-${l.id}`} type="number" min={0} step={100} inputMode="numeric" value={amount} disabled={off} onChange={(e) => setAmount(e.target.value)} />
+      {CHECKS.map(([k, label]) => (
+        <span key={k}>
+          <label htmlFor={`${k}-${l.id}`}>{label}</label>
+          <select id={`${k}-${l.id}`} value={checks[k]} disabled={off} onChange={(e) => setChecks({ ...checks, [k]: e.target.value })}>{TRI.map(([val, t]) => <option key={val} value={val}>{t}</option>)}</select>
+        </span>))}
+      {bad && <p className="flag" role="alert">{bad}</p>}
+      <button type="button" className="btn" disabled={off} onClick={submit}>Save line</button>
+    </details>
   );
 }
 
