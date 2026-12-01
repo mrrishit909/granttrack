@@ -58,6 +58,7 @@ if $W secret list 2>/dev/null | grep -q '"SESSION_SECRET"'; then
 else
   # Generated here and piped straight to wrangler: the value is never echoed, stored in a file or passed as an argument.
   node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("hex"))' | $W secret put SESSION_SECRET >/dev/null
+  sleep 30 # a new secret is a new version: let it reach every edge before the route checks
   echo "SESSION_SECRET was absent; a new random one is set"
 fi
 echo "ANTHROPIC_API_KEY is not touched by this script. Without it the app stays in recorded mode."
