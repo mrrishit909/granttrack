@@ -1,8 +1,8 @@
 # GrantTrack: case study (draft)
 
-**Live URL:** pending deploy. **Live-run cost:** pending live run. **Repository:** https://github.com/mrrishit909/granttrack
+**Live URL:** https://granttrack.mrrishit909.workers.dev. **Live-run cost:** pending live run. **Repository:** https://github.com/mrrishit909/granttrack
 
-Everything below describes a build that runs locally on fictional data. There are no customers, no revenue and no usage figures.
+Everything below describes a deployed showcase running on fictional data. There are no customers, no revenue and no usage figures.
 
 ## The buyer decision
 

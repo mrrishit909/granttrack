@@ -101,3 +101,11 @@ Only `/` and `/pricing` may be indexed. Every other app route, the 404 shell and
 ## Operator
 
 `GET /api/admin/ledger` with header `X-Admin-Token`. Returns `404` unless `ADMIN_TOKEN` is set. Shows the budget row (cap 35 USD in nano-USD), ledger totals by status and the 50 most recent runs.
+
+`POST /api/admin/eval` with header `X-Admin-Token` and body `{ run_id, model, input }` runs one labeled evaluation case. Same auth as the ledger route (`404` unless `ADMIN_TOKEN` is set, `401` on a wrong token), no session, never linked from the app. `input` is `{ notice: { title, funder, award_text }, sections[], profile, evidence[] }`, the four parts the live job reads from the database. It builds the request with `reviewRequest` (the live job's system prompt, user-message builder, schema and 6,000-token allowance), calls `meteredClaude` with purpose `eval`, and runs `validateReview`, the same checks `applyReview` stores. It writes no workspace data; the ledger row is the only trace.
+
+- `200 { ok: true, output, raw, model, prompt_version, cost_nano, latency_ms }`. `raw` is the model's parsed output. `output` is after validation, in the model's own schema so the evaluation scorer can read it: `assessment` is the verdict the product would show (`model_assessment` keeps the proposal), an evidence ID that was not supplied is null, an unverified match reading has `basis: "ambiguous"` with `basis_shown: "not_stated"`, plus `deadlines`, `required_materials`, `counts` and `x_deadline` (the application deadline; its `time` and `tz` are formatted for the scorer only and exist nowhere else in the product).
+- `200 { ok: false, reason, cost_nano }` for a refusal, truncation or malformed output.
+- `402 { error: { code } }` when the paid call is refused: `no_key`, `stale_prices`, `unknown_model`, `prompt_too_large`, `cap_reached`, `kill_switch`, `ledger_unavailable`, `duplicate_run`. A `run_id` can be used once.
+- `502 { error: { code: "provider_error" } }` when the provider call fails; the ledger row is released or left `unknown` with its reservation held.
+- Body limit 16 KB, as for every JSON route.
