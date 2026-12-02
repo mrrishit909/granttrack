@@ -3,7 +3,7 @@
 import { z } from "zod";
 import fixture from "../fixtures/synthetic-case.json";
 import recorded from "../fixtures/recorded-extraction.json";
-import { Extraction, PROMPT_VERSION, REVIEW_SYSTEM, applyReview, reviewUser, withinBounds } from "./analyze";
+import { Extraction, PROMPT_VERSION, applyReview, parseExtraction, reviewRequest } from "./analyze";
 import { csv, type d1 } from "./lib";
 import { PaidCallRefused, markUnknown, meteredClaude } from "./meter";
 import { REMINDER_DAYS, addDays, buildIcs, buildPlan, decisionBlocked, eligibility, freshness, matchReview, planSentence, reminders,
@@ -353,15 +353,14 @@ export async function runJob(db: Sql, env: { ANTHROPIC_API_KEY?: string; CLAUDE_
       let timer: ReturnType<typeof setTimeout> | undefined;
       // A timeout fails the job here. The ledger keeps the reservation until the call settles or a person reconciles it.
       const r = await Promise.race([
-        meteredClaude(env, db, { runId, purpose: "eligibility", model, promptVersion: PROMPT_VERSION, system: REVIEW_SYSTEM,
-          user: reviewUser({ title: o.title, funder: o.funder_name, award_text: o.award_text }, sections, profile, evidence), schema: Extraction, maxTokens: 6000 }),
+        meteredClaude(env, db, { runId, purpose: "eligibility", model, ...reviewRequest({ notice: { title: o.title, funder: o.funder_name, award_text: o.award_text }, sections, profile, evidence }) }),
         new Promise<never>((_, no) => { timer = setTimeout(() => no(new JobFailure("timeout")), LIVE_TIMEOUT_MS); }),
       ]).finally(() => clearTimeout(timer));
       if (!r.ok) throw new JobFailure(r.reason);
       raw = r.data;
     }
-    const ex = Extraction.parse(raw);
-    if (!withinBounds(ex)) throw new JobFailure("malformed");
+    const ex = parseExtraction(raw);
+    if (!ex) throw new JobFailure("malformed");
     // Cancelled while the work was in flight: the draft is not applied.
     if ((await getJob(db, ws, id))?.status !== "running") return;
     const counts = await applyReview(db, { ws, externalId: input.external_id, version: input.version, runId, model, promptVersion: PROMPT_VERSION, mode: job.mode as "live" | "recorded", at: nowIso() }, ex);

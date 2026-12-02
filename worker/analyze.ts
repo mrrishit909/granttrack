@@ -84,36 +84,38 @@ export function reviewUser(o: { title: string; funder: string; award_text: strin
   ].join("\n\n");
 }
 
+// Everything a live call needs, in one place, so the job and the operator evaluation route cannot drift apart:
+// same system prompt, same user-message builder, same output schema, same output allowance.
+export const REVIEW_MAX_TOKENS = 6000;
+export type ReviewInput = { notice: { title: string; funder: string; award_text: string | null }; sections: Section[]; profile: Record<string, unknown>; evidence: { id: string; title: string; body: string }[] };
+export const reviewRequest = (i: ReviewInput) => ({ promptVersion: PROMPT_VERSION, system: REVIEW_SYSTEM, user: reviewUser(i.notice, i.sections, i.profile, i.evidence), schema: Extraction, maxTokens: REVIEW_MAX_TOKENS });
+// Model output, live or recorded, becomes an Extraction here or is malformed. Throws ZodError on a shape failure; returns null when oversized.
+export function parseExtraction(raw: unknown): Extraction | null { const ex = Extraction.parse(raw); return withinBounds(ex) ? ex : null; }
+
 type Meta = { ws: string; externalId: string; version: number; runId: string; model: string; promptVersion: string; mode: "live" | "recorded"; at: string };
+export type ReviewContext = { sections: Map<number, string>; evidence: Set<string>; profile: Record<string, unknown> };
 
-// Writes one review of one notice version. A repeat run replaces that version's draft; other versions are untouched.
-export async function applyReview(db: Db & { all<T>(sql: string, ...p: unknown[]): Promise<T[]> }, m: Meta, ex: Extraction) {
-  const sections = new Map((await db.all<Section>("SELECT section_no, heading, text FROM guidance_sections WHERE workspace_id = ? AND external_id = ? AND version = ?", m.ws, m.externalId, m.version))
-    .map((s) => [s.section_no, s.text]));
-  const evidence = new Set((await db.all<{ id: string }>("SELECT id FROM evidence_items WHERE workspace_id = ?", m.ws)).map((e) => e.id));
-  const profile = (await db.first<Record<string, unknown>>(`SELECT ${PROFILE_FIELDS.join(", ")} FROM org_profile WHERE workspace_id = ?`, m.ws)) ?? {};
-  const check = (sectionNo: number | null, quote: string | null) => verifyQuote(sections, sectionNo, quote);
-
-  await db.run("DELETE FROM conditions WHERE workspace_id = ? AND external_id = ? AND opp_version = ?", m.ws, m.externalId, m.version);
-  await db.run("DELETE FROM reviews WHERE workspace_id = ? AND external_id = ? AND opp_version = ?", m.ws, m.externalId, m.version);
+// The validation pipeline, with no I/O: quote checks against the guidance sections, evidence and profile-field checks,
+// the verdict rule, a funder question for every unknown, date parsing or refusal, and the match reading's own quote check.
+// applyReview stores what this returns; the evaluation route returns it without storing anything.
+export function validateReview(ctx: ReviewContext, ex: Extraction) {
+  const check = (sectionNo: number | null, quote: string | null) => verifyQuote(ctx.sections, sectionNo, quote);
   const counts = { conditions: 0, unverified: 0, met: 0, not_met: 0, unknown: 0, downgraded: 0 };
-  for (const c of ex.conditions) {
+  const conditions = ex.conditions.map((c) => {
     const span = check(c.section_no, c.quote);
-    const evidenceId = c.evidence_id && evidence.has(c.evidence_id) ? c.evidence_id : null;   // an ID the model made up is dropped
+    const evidenceId = c.evidence_id && ctx.evidence.has(c.evidence_id) ? c.evidence_id : null;   // an ID the model made up is dropped
     // A profile field counts only if it is a real field with something in it: an empty or invented field is silence.
-    const field = c.profile_field && (PROFILE_FIELDS as readonly string[]).includes(c.profile_field) && String(profile[c.profile_field] ?? "").trim() ? c.profile_field : null;
+    const field = c.profile_field && (PROFILE_FIELDS as readonly string[]).includes(c.profile_field) && String(ctx.profile[c.profile_field] ?? "").trim() ? c.profile_field : null;
     const verdict = effectiveVerdict(c.assessment, span.ok, { evidence: evidenceId != null, profile: field != null });
     // Every unknown leaves with a question for the funder. If the model gave none, code writes a plain one.
     const question = verdict !== "unknown" ? null : c.question?.trim() || `What would you accept as proof of this: ${c.requirement}`;
     counts.conditions++; counts[verdict]++;
     if (!span.ok) counts.unverified++;
     if (verdict !== c.assessment) counts.downgraded++;
-    await db.run(
-      `INSERT INTO conditions (workspace_id, id, external_id, opp_version, kind, requirement, section_no, quote, span_start, span_end, span_status, evidence_id, rationale, assessment, verdict, run_id, span_note, profile_field, question)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      m.ws, `${m.externalId}-v${m.version}-C${String(counts.conditions).padStart(2, "0")}`, m.externalId, m.version, c.kind, c.requirement, c.section_no, c.quote,
-      span.ok ? span.start : null, span.ok ? span.end : null, span.ok ? "verified" : span.reason, evidenceId, c.rationale, c.assessment, verdict, m.runId, span.ok ? null : span.note, field, question);
-  }
+    return { kind: c.kind, requirement: c.requirement, section_no: c.section_no, quote: c.quote, span_start: span.ok ? span.start : null, span_end: span.ok ? span.end : null,
+      span_status: span.ok ? "verified" as const : span.reason, span_note: span.ok ? null : span.note, evidence_id: evidenceId, profile_field: field, rationale: c.rationale,
+      assessment: c.assessment, verdict, question };
+  });
   // Dates: the quote must be in the guidance, the date must be inside the quote, and code must be able to read it. Otherwise no date is stored.
   const squash = (s: string) => normalize(s).text.toLowerCase();
   const deadlines = ex.deadlines.map((d) => {
@@ -128,12 +130,34 @@ export async function applyReview(db: Db & { all<T>(sql: string, ...p: unknown[]
   const materials = ex.required_materials.map((r) => { const span = check(r.section_no, r.quote); return { item: r.item, section_no: span.ok ? span.section_no : r.section_no, quote: r.quote, verified: span.ok, note: span.ok ? null : span.note }; });
   // The model's reading of the match basis is a proposal with its own span check. It never sets the pursuit's basis.
   const ms = ex.match.quote == null ? null : check(ex.match.section_no, ex.match.quote);
+  const match = { percent_text: ex.match.percent_as_written, basis_read: ex.match.basis, section_no: ex.match.section_no, quote: ex.match.quote,
+    span_status: ms == null ? "none" : ms.ok ? "verified" : ms.reason, span_note: ms == null || ms.ok ? null : ms.note };
+  return { conditions, deadlines, materials, match, unknowns: ex.unknowns, questions: ex.questions_for_funder,
+    counts: { ...counts, unknowns: ex.unknowns.length, questions: ex.questions_for_funder.length, dates: deadlines.length, dates_stored: deadlines.filter((d) => d.date).length,
+      materials: materials.length, materials_unverified: materials.filter((x) => !x.verified).length } };
+}
+export type ValidatedReview = ReturnType<typeof validateReview>;
+
+// Writes one review of one notice version. A repeat run replaces that version's draft; other versions are untouched.
+export async function applyReview(db: Db & { all<T>(sql: string, ...p: unknown[]): Promise<T[]> }, m: Meta, ex: Extraction) {
+  const sections = new Map((await db.all<Section>("SELECT section_no, heading, text FROM guidance_sections WHERE workspace_id = ? AND external_id = ? AND version = ?", m.ws, m.externalId, m.version))
+    .map((s) => [s.section_no, s.text]));
+  const evidence = new Set((await db.all<{ id: string }>("SELECT id FROM evidence_items WHERE workspace_id = ?", m.ws)).map((e) => e.id));
+  const profile = (await db.first<Record<string, unknown>>(`SELECT ${PROFILE_FIELDS.join(", ")} FROM org_profile WHERE workspace_id = ?`, m.ws)) ?? {};
+  const v = validateReview({ sections, evidence, profile }, ex);
+
+  await db.run("DELETE FROM conditions WHERE workspace_id = ? AND external_id = ? AND opp_version = ?", m.ws, m.externalId, m.version);
+  await db.run("DELETE FROM reviews WHERE workspace_id = ? AND external_id = ? AND opp_version = ?", m.ws, m.externalId, m.version);
+  let n = 0;
+  for (const c of v.conditions) await db.run(
+    `INSERT INTO conditions (workspace_id, id, external_id, opp_version, kind, requirement, section_no, quote, span_start, span_end, span_status, evidence_id, rationale, assessment, verdict, run_id, span_note, profile_field, question)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    m.ws, `${m.externalId}-v${m.version}-C${String(++n).padStart(2, "0")}`, m.externalId, m.version, c.kind, c.requirement, c.section_no, c.quote,
+    c.span_start, c.span_end, c.span_status, c.evidence_id, c.rationale, c.assessment, c.verdict, m.runId, c.span_note, c.profile_field, c.question);
   await db.run(
     `INSERT INTO reviews (workspace_id, external_id, opp_version, run_id, model, prompt_version, mode, created_at, unknowns, questions, match_percent_text, match_basis_read, match_section_no, match_quote, match_span_status, match_span_note, deadlines, materials)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    m.ws, m.externalId, m.version, m.runId, m.model, m.promptVersion, m.mode, m.at, JSON.stringify(ex.unknowns), JSON.stringify(ex.questions_for_funder),
-    ex.match.percent_as_written, ex.match.basis, ex.match.section_no, ex.match.quote, ms == null ? "none" : ms.ok ? "verified" : ms.reason, ms == null || ms.ok ? null : ms.note,
-    JSON.stringify(deadlines), JSON.stringify(materials));
-  return { ...counts, unknowns: ex.unknowns.length, questions: ex.questions_for_funder.length, dates: deadlines.length, dates_stored: deadlines.filter((d) => d.date).length,
-    materials: materials.length, materials_unverified: materials.filter((x) => !x.verified).length };
+    m.ws, m.externalId, m.version, m.runId, m.model, m.promptVersion, m.mode, m.at, JSON.stringify(v.unknowns), JSON.stringify(v.questions),
+    v.match.percent_text, v.match.basis_read, v.match.section_no, v.match.quote, v.match.span_status, v.match.span_note, JSON.stringify(v.deadlines), JSON.stringify(v.materials));
+  return v.counts;
 }

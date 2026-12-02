@@ -8,6 +8,7 @@ import { d1, newId, readSession, sha256Hex, signSession, type Session } from "./
 import { RECORDED_LABEL, buildDecision, buildExport, exportCsv, exportIcs, feedView, getJob, getPursuit, listMembers, materialsView, opportunityView, planView, recordedFor, refreshSource,
   runJob, savePursuit, seedDemo, todayFor, wipeWorkspace, type DecisionSnapshot, type ExportSnapshot, type Sql } from "./domain";
 import { MAX_MATCH_BP, fmtDate, isDateOnly, nextDeadline } from "./rules";
+import { EvalBody, runEval } from "./eval";
 
 type Env = { ADMIN_TOKEN?: string; DB: D1Database; ASSETS: { fetch(req: Request | URL | string): Promise<Response> }; SESSION_SECRET?: string; ANTHROPIC_API_KEY?: string; CLAUDE_MODEL?: string };
 type Who = Session & { name: string; time_zone: string; db: Sql };
@@ -103,10 +104,16 @@ app.post("/api/pilot-interest", async (c) => {
 /* ---------- operator only: the product-wide spend ledger ---------- */
 
 // Not part of any workspace and never linked from the app. Disabled (404) unless ADMIN_TOKEN is set as a secret.
-app.get("/api/admin/ledger", async (c) => {
+async function notOperator(c: C): Promise<Response | null> {
   if (!c.env.ADMIN_TOKEN) return fail(c, 404, "not_found", "No such endpoint.");
   // Compare digests so the comparison does not depend on where the strings differ.
   if (await sha256Hex(c.req.header("X-Admin-Token") ?? "") !== await sha256Hex(c.env.ADMIN_TOKEN)) return fail(c, 401, "bad_token", "A valid X-Admin-Token header is required.");
+  return null;
+}
+
+app.get("/api/admin/ledger", async (c) => {
+  const no = await notOperator(c);
+  if (no) return no;
   const db = d1(c.env.DB);
   return c.json({
     budget: await db.first("SELECT cap_nano, settled_nano, reserved_nano, kill FROM budget WHERE id = 1"),
@@ -114,6 +121,17 @@ app.get("/api/admin/ledger", async (c) => {
     recent: await db.all("SELECT run_id, created_at, purpose, model, prompt_version, status, reserved_nano, settled_nano, input_tokens, output_tokens, stop_reason FROM ledger ORDER BY created_at DESC LIMIT 50"),
     key_configured: !!c.env.ANTHROPIC_API_KEY,
   });
+});
+
+// Runs one labeled evaluation case through the same metered call and validation as the live review job, and stores
+// nothing but the ledger row. Never linked from the app. A paid call: the ledger cap and kill switch apply as everywhere.
+app.post("/api/admin/eval", async (c) => {
+  const no = await notOperator(c);
+  if (no) return no;
+  const b = await body(c, EvalBody);
+  if (!b.ok) return b.res;
+  const r = await runEval(c.env, d1(c.env.DB), b.data);
+  return c.json(r.body, r.status);
 });
 
 /* ---------- session gate ---------- */
