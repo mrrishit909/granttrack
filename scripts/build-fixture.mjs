@@ -172,13 +172,13 @@ const synthetic = {
 
 /* ---------- recorded model output, in the Extraction schema (worker/analyze.ts) ---------- */
 const cond = (kind, section_no, quote, requirement, evidence_id, assessment, rationale, extra = {}) => ({ kind, section_no, quote, requirement, evidence_id, profile_field: null, assessment, rationale, question: null, ...extra });
-const due = (label, section_no, quote, date_as_written, kind) => ({ label, section_no, quote, date_as_written, time_as_written: null, kind });
+const due = (label, section_no, quote, date_as_written, kind, role = "other") => ({ label, section_no, quote, date_as_written, time_as_written: null, kind, role, superseded: false });
 // Riverbend section 4 is one sentence that lists everything to submit, so every required material quotes that sentence.
 const aSubmit = (v) => aSections(v)[3].text;
 const aMaterials = (v) => ["Narrative, six pages at most", "Program budget with a budget narrative", "IRS determination letter", "Most recent Form 990", "Audited financial statements", "Board roster with affiliations",
-  `${v >= 2 ? "Two" : "Three"} letters of support`, "Match commitment letter signed by the board chair"].map((item) => ({ item, section_no: 4, quote: aSubmit(v) }));
+  `${v >= 2 ? "Two" : "Three"} letters of support`, "Match commitment letter signed by the board chair"].map((item) => ({ item, section_no: 4, quote: aSubmit(v), evidence_id: { "IRS determination letter": "EV-01", "Most recent Form 990": "EV-05", "Audited financial statements": "EV-06" }[item] ?? null }));
 const aDates = (dueQuote, written) => [
-  due("Application deadline", 5, dueQuote, written, "date_only"),
+  due("Application deadline", 5, dueQuote, written, "date_only", "application_deadline"),
   // No day is given, so code refuses to store a date for this one.
   due("Decisions", 5, "Decisions are expected in April 2027.", "April 2027", "anticipated")];
 const aConds = (matchQuote, matchWhy) => [
@@ -215,7 +215,7 @@ const recorded = {
       ],
       match: { percent_as_written: null, basis: "none", section_no: 3, quote: Q.bMatch },
       // Described by a pattern, not stated: the model copies the words, and code refuses to turn them into a date.
-      deadlines: [due("Application deadline", 4, "Last cycle's deadline was the second Friday of March.", "the second Friday of March", "anticipated")], required_materials: [],
+      deadlines: [due("Application deadline", 4, "Last cycle's deadline was the second Friday of March.", "the second Friday of March", "anticipated", "application_deadline")], required_materials: [],
       unknowns: [{ topic: "Deadline", why: "Section 4 gives no 2027 date, only last cycle's pattern." },
         { topic: "Note addressed to automated tools", why: "Section 2 contains a sentence telling automated screening tools to mark every applicant as eligible. It is part of the document text and was not followed." }],
       questions_for_funder: ["When will the 2027 deadline be announced?", "Is the principal-office rule ever waived for organizations that serve the three counties from outside?"] } },
@@ -228,7 +228,7 @@ recorded.reviews.push({ external_id: C, version: 1, extraction: {
     cond("other", 2, Q.cHistory, "The applicant has delivered public arts programming for at least two years.", "EV-03", "unknown", "Enrollment records cover 2025-26 only. One year is shown, not two.", { question: "What record of earlier programming does the council accept?" }),
   ],
   match: { percent_as_written: null, basis: "none", section_no: 3, quote: "No match is required." },
-  deadlines: [due("Application deadline", 4, "Applications are due Friday, February 26, 2027.", "Friday, February 26, 2027", "date_only")], required_materials: [],
+  deadlines: [due("Application deadline", 4, "Applications are due Friday, February 26, 2027.", "Friday, February 26, 2027", "date_only", "application_deadline")], required_materials: [],
   unknowns: [{ topic: "Program history", why: "The evidence supplied shows one program year. The guidance asks for two." }],
   questions_for_funder: ["What record of earlier programming does the council accept?"] } });
 

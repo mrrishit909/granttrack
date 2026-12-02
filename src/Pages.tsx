@@ -109,7 +109,7 @@ export function Notices({ url }: { url: URL }) {
               {v.versions.map((x) => <option key={x.version} value={x.version}>v{x.version}{x.amendment_label ? `, ${x.amendment_label}` : ", original"}{x.posted_date ? `, posted ${fmtDate(x.posted_date, true)}` : ""}{x.is_current ? " (current)" : " (superseded)"}</option>)}
             </select></label>
             {v.sections_version !== v.current.version && <p className="small why">You are reading a superseded version. It is kept so earlier reviews and decisions still point at what was read.</p>}
-            <p className="small quiet">{v.review && v.review.version === v.sections_version ? "Marked sentences are the passages the eligibility review quoted, checked by code against this text. A quote that is not in the text is never marked." : "No review was made on this version, so nothing is marked."}</p>
+            <p className="small quiet">{v.review && v.review.version === v.sections_version ? "Marked sentences are the passages the eligibility review quoted, checked by code against this text. A quote that is not in the text is never marked. A mark shows the sentence is here, not that it supports the verdict." : "No review was made on this version, so nothing is marked."}</p>
             <ol className="sections">
               {v.sections.map((s) => {
                 const spans = v.review?.version === v.sections_version ? v.conditions.filter((c) => c.span && c.section_no === s.section_no).map((c) => c.span!).sort((x, y) => x.start - y.start) : [];

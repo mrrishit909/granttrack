@@ -3,7 +3,7 @@
 import { z } from "zod";
 import fixture from "../fixtures/synthetic-case.json";
 import recorded from "../fixtures/recorded-extraction.json";
-import { Extraction, PROMPT_VERSION, applyReview, parseExtraction, reviewRequest } from "./analyze";
+import { Extraction, PROMPT_VERSION, applicationDeadline, applyReview, parseExtraction, reviewRequest } from "./analyze";
 import { csv, type d1 } from "./lib";
 import { PaidCallRefused, markUnknown, meteredClaude } from "./meter";
 import { REMINDER_DAYS, addDays, buildIcs, buildPlan, decisionBlocked, eligibility, freshness, matchReview, planSentence, reminders,
@@ -124,8 +124,9 @@ type Pursuit = { external_id: string; owner_id: string | null; grant_requested_c
 export const getPursuit = (db: Sql, ws: string, id: string) => db.first<Pursuit>("SELECT * FROM pursuits WHERE workspace_id = ? AND external_id = ?", ws, id);
 
 export type ReviewDate = { label: string; section_no: number | null; quote: string; date_as_written: string; time_as_written: string | null; kind: "date_only" | "date_time_zone" | "anticipated";
-  verified: boolean; date: string | null; refused: string | null; status: "confirmed" | "tentative" };
-export type ReviewMaterial = { item: string; section_no: number | null; quote: string; verified: boolean; note: string | null };
+  role: "application_deadline" | "other"; superseded: boolean; candidates: string[];
+  verified: boolean; date: string | null; refused: string | null; status: "confirmed" | "tentative" | "superseded" | "conflicting" };
+export type ReviewMaterial = { item: string; section_no: number | null; quote: string; verified: boolean; note: string | null; evidence_id: string | null; on_file: boolean; evidence_title?: string | null };
 type CondRow = { span_note: string | null; profile_field: string | null; question: string | null; id: string; opp_version: number; kind: string; requirement: string; section_no: number; quote: string; span_start: number | null; span_end: number | null; span_status: string;
   evidence_id: string | null; evidence_title: string | null; evidence_body: string | null; rationale: string; assessment: Verdict; verdict: Verdict };
 type ReviewRow = { opp_version: number; run_id: string; model: string; prompt_version: string; mode: "live" | "recorded"; created_at: string; unknowns: string; questions: string;
@@ -159,6 +160,7 @@ export async function opportunityView(db: Sql, ws: string, id: string, sectionsV
     span_note: c.span_note, profile_field: c.profile_field, question: c.question,
     assessment: c.assessment, verdict: c.verdict, downgraded: c.assessment !== c.verdict }));
   const stale = !!rv && rv.opp_version !== current.version;
+  const evidenceTitles = new Map((await db.all<{ id: string; title: string }>("SELECT id, title FROM evidence_items WHERE workspace_id = ?", ws)).map((e) => [e.id, e.title]));
   const elig = eligibility(conditions);
   const p = await getPursuit(db, ws, id);
   const review = rv && { version: rv.opp_version, stale, run_id: rv.run_id, model: rv.model, prompt_version: rv.prompt_version, mode: rv.mode, recorded: rv.mode === "recorded", created_at: rv.created_at,
@@ -168,7 +170,15 @@ export async function opportunityView(db: Sql, ws: string, id: string, sectionsV
     match_read: { percent_text: rv.match_percent_text, basis: (rv.match_span_status === "verified" ? rv.match_basis_read : "not_stated") as "total_project_cost" | "grant_amount" | "ambiguous" | "none" | "not_stated",
       claimed: rv.match_basis_read, section_no: rv.match_section_no, quote: rv.match_quote, verified: rv.match_span_status === "verified", note: rv.match_span_note },
     // Dates and required materials the review found, each with its quote. A date is stored only when code could read it from a verified quote.
-    deadlines: JSON.parse(rv.deadlines) as ReviewDate[], required_materials: JSON.parse(rv.materials) as ReviewMaterial[] };
+    // Reviews stored before these fields existed are read with the cautious defaults: no role, nothing superseded, nothing on file.
+    deadlines: (JSON.parse(rv.deadlines) as Partial<ReviewDate>[]).map((d) => ({ role: "other", superseded: false, candidates: [], ...d }) as ReviewDate),
+    required_materials: (JSON.parse(rv.materials) as Partial<ReviewMaterial>[]).map((m) => ({ evidence_id: null, on_file: false, ...m, evidence_title: m.evidence_id ? evidenceTitles.get(m.evidence_id) ?? null : null }) as ReviewMaterial),
+    deadline_check: null as null | { state: "one" | "none" | "conflicting" | "unreadable"; date: string | null; status: string | null; agrees: boolean } };
+  if (review) {
+    // The application deadline the guidance itself supports, set beside the notice's listed deadline. A superseded date is never used. Nothing here changes the notice or the plan.
+    const a = applicationDeadline(review.deadlines);
+    review.deadline_check = { state: a.state, date: a.entry?.date ?? null, status: a.entry?.status ?? null, agrees: a.state === "one" && a.entry.date === current.deadline_date };
+  }
   const match = p ? await pursuitMatch(db, ws, p) : null;
   // "No match" recorded on the pursuit (from the notice's metadata) is not settled once a review has looked and found no sentence that says so.
   const noneUnsupported = !!match && !!p && p.match_basis === "none" && !!review && review.match_read.basis !== "none";

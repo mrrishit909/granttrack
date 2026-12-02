@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import fixture from "../fixtures/synthetic-case.json";
 import { addDays, buildIcs, buildPlan, dayDiff, decisionBlocked, effectiveVerdict, eligibility, fmtDate, freshness, isDateOnly, lineStatus, matchFor, matchReview, mondayOf, nextDeadline,
-  parseIcs, parseWrittenDate, planSentence, reminders, usd, zonedToUtc, type IcsEvent, type Lane, type MatchLine } from "./rules";
+  parseIcs, parseWrittenDate, findDates, statedNumericOrder, planSentence, reminders, usd, zonedToUtc, type IcsEvent, type Lane, type MatchLine } from "./rules";
 
 const lanes: Lane[] = fixture.members.filter((m) => m.weekly_hours != null).map((m) => ({ id: m.id, name: m.display_name, title: m.title, weekly_hours: m.weekly_hours!, hours_exceptions: m.hours_exceptions as Record<string, number> }));
 const TODAY = "2026-12-09", PUBLISHED = "2027-01-22";
@@ -140,12 +140,45 @@ describe("a date as written becomes a calendar date only when code can read it",
       expect([text, parseWrittenDate(text)]).toEqual([text, { date }]);
   });
   it("refuses anything it would have to complete, guess or strip", () => {
-    for (const [text, why] of [["April 2027", /not a full calendar date/], ["the second Friday of March", /not a full calendar date/], ["January 22", /not a full calendar date/], ["01/02/2027", /not a full calendar date/],
+    for (const [text, why] of [["April 2027", /not a full calendar date/], ["the second Friday of March", /not a full calendar date/], ["January 22", /not a full calendar date/], ["01/02/27", /two digits/], ["late April", /not a full calendar date/],
       ["Thursday, January 22, 2027", /weekday does not match: Fri 22 Jan 2027/], ["February 30, 2027", /no such day/], ["Smarch 3, 2027", /month not recognized/],
       ["January 22, 2027 at 5:00 p.m. ET", /contains a time/], ["January 22, 2027 5pm", /contains a time/], ["2027-01-22T17:00:00Z", /contains a time/], ["", /not a full calendar date/]] as const) {
       const r = parseWrittenDate(text);
       expect("refused" in r && why.test(r.refused), `${text} -> ${JSON.stringify(r)}`).toBe(true);
     }
+  });
+});
+
+describe("numeric dates: read when only one reading is possible, never guessed", () => {
+  it("a field over 12 settles the order, in either position and with any of the usual separators", () => {
+    for (const [text, date] of [["06/30/2027", "2027-06-30"], ["10/31/2028", "2028-10-31"], ["30/06/2027", "2027-06-30"], ["6/30/2027", "2027-06-30"], ["30.06.2027", "2027-06-30"], ["06-30-2027", "2027-06-30"],
+      ["07/07/2027", "2027-07-07"], ["Wednesday, 06/30/2027", "2027-06-30"]] as const)
+      expect([text, parseWrittenDate(text)]).toEqual([text, { date }]);
+  });
+  it("an ambiguous numeric date is refused with both readings, so a person confirms it", () => {
+    expect(parseWrittenDate("03/04/2027")).toEqual({ refused: "could be Thu 4 Mar 2027 or Sat 3 Apr 2027: confirm which", candidates: ["2027-03-04", "2027-04-03"] });
+    expect(parseWrittenDate("01/02/2027")).toMatchObject({ candidates: ["2027-01-02", "2027-02-01"] });
+    // A stated weekday can settle it, because only one reading falls on that day. That is reading, not guessing.
+    expect(parseWrittenDate("Thursday, 03/04/2027")).toEqual({ date: "2027-03-04" });
+    expect(parseWrittenDate("Saturday, 03/04/2027")).toEqual({ date: "2027-04-03" });
+    expect(parseWrittenDate("Friday, 03/04/2027")).toEqual({ refused: "no such day in the calendar" });
+    for (const bad of ["13/13/2027", "00/10/2027", "02/30/2027", "31/11/2027"]) expect(parseWrittenDate(bad)).toMatchObject({ refused: "no such day in the calendar" });
+    expect(parseWrittenDate("06/30/27")).toEqual({ refused: "the year has two digits; not read" });
+  });
+  it("uses a date format only when the notice states it in words", () => {
+    expect(statedNumericOrder("All dates are written MM/DD/YYYY.")).toBe("mdy");
+    expect(statedNumericOrder("Dates use the format dd-mm-yyyy throughout.")).toBe("dmy");
+    expect(statedNumericOrder("Estimated application due date: 06/30/2027. Install by 10/31/2028.")).toBeNull();   // using a format is not stating it
+    expect(statedNumericOrder("Use MM/DD/YYYY or DD/MM/YYYY.")).toBeNull();
+    expect(parseWrittenDate("03/04/2027", "mdy")).toEqual({ date: "2027-03-04" });
+    expect(parseWrittenDate("03/04/2027", "dmy")).toEqual({ date: "2027-04-03" });
+    expect(parseWrittenDate("30/06/2027", "mdy")).toEqual({ refused: "no such day in the calendar" });   // the stated format is not overridden
+  });
+  it("finds the full dates written in a text, with every day each could mean", () => {
+    expect(findDates("FY ending 30 June 2025. Filed on November 14, 2025; due 2027-01-22 and 06/30/2027, maybe 03/04/2027. Expected late April 2027.")).toEqual([
+      { raw: "30 June 2025", days: ["2025-06-30"] }, { raw: "November 14, 2025", days: ["2025-11-14"] }, { raw: "2027-01-22", days: ["2027-01-22"] }, { raw: "06/30/2027", days: ["2027-06-30"] },
+      { raw: "03/04/2027", days: ["2027-03-04", "2027-04-03"] }]);
+    expect(findDates("No dates here, only $1,500 and section 4.2.")).toEqual([]);
   });
 });
 

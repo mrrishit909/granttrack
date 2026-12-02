@@ -218,14 +218,30 @@ export function effectiveVerdict(assessment: Verdict, spanVerified: boolean, sup
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const monthNo = (w: string) => { const i = MONTHS.findIndex((m) => m === w || m.slice(0, 3) === w.replace(/\.$/, "")); return i < 0 ? null : i + 1; };
-// Reads "Friday, January 22, 2027", "January 22, 2027", "22 January 2027", "Jan 22 2027" or "2027-01-22". Nothing else.
+// Reads "Friday, January 22, 2027", "January 22, 2027", "22 January 2027", "Jan 22 2027", "2027-01-22", and a numeric
+// date with a four-digit year ("06/30/2027") when only one reading is possible. Nothing else.
 // It never guesses a missing day or year, never reads a time, and refuses a weekday that does not match the date.
-export function parseWrittenDate(text: string): { date: string } | { refused: string } {
+// A numeric date that could be read two ways ("03/04/2027") is refused with both candidates, so a person confirms it;
+// `numericOrder` is used only when the notice itself states its format in words such as "MM/DD/YYYY".
+export type WrittenDate = { date: string } | { refused: string; candidates?: string[] };
+const ymd = (y: number, m: number, d: number) => `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+export function parseWrittenDate(text: string, numericOrder: "mdy" | "dmy" | null = null): WrittenDate {
   const t = text.trim().toLowerCase().replace(/(\d)(st|nd|rd|th)\b/g, "$1").replace(/\s+/g, " ");
   if (/\d{1,2}:\d{2}|\b\d{1,2}\s?(a\.?m\.?|p\.?m\.?)\b|\bnoon\b|\bmidnight\b/.test(t)) return { refused: "contains a time; send the date alone" };
   let weekday: string | null = null, rest = t;
   const wd = /^([a-z]+)\.?,? (.+)$/.exec(t);
   if (wd && DAYS.some((d) => d === wd[1] || d.slice(0, 3) === wd[1])) { weekday = DAYS.find((d) => d === wd[1] || d.slice(0, 3) === wd[1])!; rest = wd[2]!; }
+  const sameDay = (date: string) => !weekday || DAYS[new Date(toDay(date) * 864e5).getUTCDay()] === weekday;
+  const num = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(rest);
+  if (num) {
+    const [a, b, y] = [+num[1]!, +num[2]!, +num[3]!];
+    // Each reading that is a real day (and matches a stated weekday) is a candidate. One candidate is an answer; two is a question.
+    const readings = [...new Set([...(numericOrder !== "dmy" ? [ymd(y, a, b)] : []), ...(numericOrder !== "mdy" ? [ymd(y, b, a)] : [])])].filter((x) => isDateOnly(x) && sameDay(x));
+    if (readings.length === 1) return { date: readings[0]! };
+    if (!readings.length) return { refused: "no such day in the calendar" };
+    return { refused: `could be ${readings.map((x) => fmtDate(x, true)).join(" or ")}: confirm which`, candidates: readings };
+  }
+  if (/^\d{1,2}[/.-]\d{1,2}[/.-]\d{2}$/.test(rest)) return { refused: "the year has two digits; not read" };
   let y: number, m: number | null, d: number;
   const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(rest), mdy = /^([a-z]+\.?) (\d{1,2}),? (\d{4})$/.exec(rest), dmy = /^(\d{1,2}) ([a-z]+\.?),? (\d{4})$/.exec(rest);
   if (iso) [y, m, d] = [+iso[1]!, +iso[2]!, +iso[3]!];
@@ -233,10 +249,23 @@ export function parseWrittenDate(text: string): { date: string } | { refused: st
   else if (dmy) [y, m, d] = [+dmy[3]!, monthNo(dmy[2]!), +dmy[1]!];
   else return { refused: "not a full calendar date (day, month and year)" };
   if (m == null) return { refused: "month not recognized" };
-  const date = `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  const date = ymd(y, m, d);
   if (!isDateOnly(date)) return { refused: "no such day in the calendar" };
-  if (weekday && DAYS[new Date(toDay(date) * 864e5).getUTCDay()] !== weekday) return { refused: `the weekday does not match: ${fmtDate(date, true)}` };
+  if (!sameDay(date)) return { refused: `the weekday does not match: ${fmtDate(date, true)}` };
   return { date };
+}
+// The numeric date order a notice states in so many words, if it does. A notice that only uses numeric dates states nothing.
+export function statedNumericOrder(text: string): "mdy" | "dmy" | null {
+  const m = /\bmm\s?[/.-]\s?dd\s?[/.-]\s?yyyy\b/i.test(text), d = /\bdd\s?[/.-]\s?mm\s?[/.-]\s?yyyy\b/i.test(text);
+  return m === d ? null : m ? "mdy" : "dmy";
+}
+
+// Every full calendar date written in a piece of text, with the day or days it can mean. Used to check that a date in
+// the model's own words was in its input: the model copies dates, it never works one out.
+const MON = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
+const DATE_FORMS = new RegExp(`\\b(?:${MON} \\d{1,2}(?:st|nd|rd|th)?,? \\d{4}|\\d{1,2}(?:st|nd|rd|th)? ${MON},? \\d{4}|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[/.-]\\d{1,2}[/.-]\\d{4})\\b`, "gi");
+export function findDates(text: string): { raw: string; days: string[] }[] {
+  return [...text.replace(/\s+/g, " ").matchAll(DATE_FORMS)].map((m) => { const p = parseWrittenDate(m[0]); return { raw: m[0], days: "date" in p ? [p.date] : p.candidates ?? [] }; }).filter((d) => d.days.length);
 }
 export function eligibility(conditions: { verdict: Verdict }[]) {
   const conflicts = conditions.filter((c) => c.verdict === "not_met").length, unknown = conditions.filter((c) => c.verdict === "unknown").length;

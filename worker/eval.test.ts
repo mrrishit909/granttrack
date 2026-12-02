@@ -12,7 +12,7 @@ vi.mock("@anthropic-ai/sdk", () => {
     static APIError = APIError;
     messages = {
       countTokens: async () => { sdk.count++; return { input_tokens: 1500 }; },
-      parse: async (req: unknown) => { sdk.parse.push(req); if (sdk.reply instanceof Error) throw sdk.reply; return sdk.reply; },
+      create: async (req: unknown) => { sdk.parse.push(req); if (sdk.reply instanceof Error) throw sdk.reply; return sdk.reply; },
     };
   }
   return { default: Anthropic };
@@ -20,6 +20,7 @@ vi.mock("@anthropic-ai/sdk", () => {
 vi.mock("@anthropic-ai/sdk/helpers/zod", () => ({ zodOutputFormat: (schema: unknown) => ({ schema }) }));
 const { default: app } = await import("./index");
 const { Extraction, PROMPT_VERSION, REVIEW_MAX_TOKENS, REVIEW_SYSTEM, reviewUser } = await import("./analyze");
+const { clockOf } = await import("./eval");
 
 const A = fixture.ids.riverbend;
 const input = {
@@ -39,13 +40,14 @@ const modelOutput = {
   ],
   match: { percent_as_written: null, basis: "none", section_no: null, quote: null },                                                                       // "none" with no sentence
   deadlines: [
-    { label: "Application deadline", section_no: 5, quote: "Applications are due Friday, January 22, 2027.", date_as_written: "Friday, January 22, 2027", time_as_written: null, kind: "date_only" },
-    { label: "Decisions", section_no: 5, quote: "Decisions are expected in April 2027.", date_as_written: "April 2027", time_as_written: null, kind: "anticipated" },
+    { label: "Application deadline", section_no: 5, quote: "Applications are due Friday, January 22, 2027.", date_as_written: "Friday, January 22, 2027", time_as_written: null, kind: "date_only", role: "application_deadline", superseded: false },
+    { label: "Decisions", section_no: 5, quote: "Decisions are expected in April 2027.", date_as_written: "April 2027", time_as_written: null, kind: "anticipated", role: "other", superseded: false },
   ],
-  required_materials: [{ item: "Board roster", section_no: 4, quote: fixture.sections.find((s) => s.external_id === A && s.version === 2 && s.section_no === 4)!.text }],
+  required_materials: [{ item: "Board roster", section_no: 4, quote: fixture.sections.find((s) => s.external_id === A && s.version === 2 && s.section_no === 4)!.text, evidence_id: null }],
   unknowns: [{ topic: "Match basis", why: "Not stated." }], questions_for_funder: ["Is the match on total cost?"],
 };
-const reply = (parsed_output: unknown, stop_reason = "end_turn") => ({ parsed_output, stop_reason, usage: { input_tokens: 1480, output_tokens: 900 }, _request_id: "req_test" });
+// What messages.create returns: the model's JSON as a text block. `text` overrides it for a reply that is not JSON at all.
+const reply = (output: unknown, stop_reason = "end_turn", text?: string) => ({ content: [{ type: "text", text: text ?? JSON.stringify(output) }], stop_reason, usage: { input_tokens: 1480, output_tokens: 900 }, _request_id: "req_test" });
 
 function world(extraEnv: Record<string, string> = { ADMIN_TOKEN: "operator-token", ANTHROPIC_API_KEY: "not-a-real-key" }) {
   const raw = new DatabaseSync(":memory:");
@@ -104,7 +106,8 @@ describe("POST /api/admin/eval", () => {
     expect([raw.match.basis, out.match.basis, out.match.basis_shown, out.match.verified]).toEqual(["none", "ambiguous", "not_stated", false]);
     // Dates: parsed by code from the verified quote, or refused. The scorer's optional x_deadline is the application deadline.
     expect(out.deadlines.map((d: any) => [d.date, d.refused])).toEqual([["2027-01-22", null], [null, "not a full calendar date (day, month and year)"]]);
-    expect(out.x_deadline).toMatchObject({ date: "2027-01-22", time: null, tz: null, status: "confirmed" });
+    expect(out.x_deadline).toMatchObject({ date: "2027-01-22", time: null, tz: null, status: "confirmed", state: "one" });
+    expect(out.application_deadline).toEqual({ state: "one", date: "2027-01-22" });
     expect(out.required_materials).toEqual([expect.objectContaining({ item: "Board roster", verified: true, section_no: 4 })]);
     expect(out.counts).toMatchObject({ conditions: 4, unverified: 1, met: 1, not_met: 0, unknown: 3, downgraded: 3, dates: 2, dates_stored: 1 });
     // The scorer's own schema check passes on output: the four top-level fields, and every condition field it requires.
@@ -122,10 +125,38 @@ describe("POST /api/admin/eval", () => {
   it("a date with a published time: the product keeps the words; only the evaluation adapter formats them", async () => {
     const w = world(), sections = [...input.sections.slice(0, 4), { section_no: 5, heading: "Dates", text: "Applications must be submitted no later than 5:00 p.m. Eastern Time on Wednesday, March 3, 2027." }];
     sdk.reply = reply({ ...modelOutput, conditions: [], required_materials: [], deadlines: [
-      { label: "Application deadline", section_no: 5, quote: "Applications must be submitted no later than 5:00 p.m. Eastern Time on Wednesday, March 3, 2027.", date_as_written: "Wednesday, March 3, 2027", time_as_written: "5:00 p.m. Eastern Time", kind: "date_time_zone" }] });
+      { label: "Application deadline", section_no: 5, quote: "Applications must be submitted no later than 5:00 p.m. Eastern Time on Wednesday, March 3, 2027.", date_as_written: "Wednesday, March 3, 2027", time_as_written: "5:00 p.m. Eastern Time", kind: "date_time_zone", role: "application_deadline", superseded: false }] });
     const r = await w.post({ ...body("eval-time-case-1"), input: { ...input, sections } });
     expect(r.json.output.deadlines[0]).toMatchObject({ date: "2027-03-03", time_as_written: "5:00 p.m. Eastern Time", status: "confirmed", refused: null });
     expect(r.json.output.x_deadline).toMatchObject({ date: "2027-03-03", time: "17:00", tz: "eastern time", status: "confirmed" });
+  });
+
+  it("x_deadline is the current application deadline whatever it is labeled, never a superseded date or a letter of intent", async () => {
+    const w = world(), text = "Letters of intent are due January 15, 2027. Applications must be received by Friday, February 12, 2027.";
+    const sections = [...input.sections.slice(0, 4), { section_no: 5, heading: "Dates", text }, { section_no: 6, heading: "Amendment", text: "Applications must now be received by 12:00 noon Central Time on Friday, February 26, 2027." }];
+    const d = (o: object) => ({ label: "x", section_no: 5, quote: "", date_as_written: "", time_as_written: null, kind: "date_only", role: "other", superseded: false, ...o });
+    const loi = d({ label: "Optional letters of intent", quote: "Letters of intent are due January 15, 2027.", date_as_written: "January 15, 2027" });
+    const old = d({ label: "Application deadline (superseded)", quote: "Applications must be received by Friday, February 12, 2027.", date_as_written: "Friday, February 12, 2027", role: "application_deadline", superseded: true });
+    const now = d({ label: "Amended closing date", section_no: 6, quote: "Applications must now be received by 12:00 noon Central Time on Friday, February 26, 2027.", date_as_written: "Friday, February 26, 2027", time_as_written: "12:00 noon Central Time", kind: "date_time_zone", role: "application_deadline" });
+    sdk.reply = reply({ ...modelOutput, conditions: [], required_materials: [], deadlines: [loi, old, now] });
+    let r = await w.post({ ...body("eval-amended-case-1"), input: { ...input, sections } });
+    expect(r.json.output.deadlines.map((x: any) => x.status)).toEqual(["confirmed", "superseded", "confirmed"]);
+    expect(r.json.output.x_deadline).toMatchObject({ date: "2027-02-26", time: "12:00", tz: "central time", status: "confirmed", state: "one" });
+    // Only a letter of intent: there is no application deadline to report, so none is invented from the first date in the list.
+    sdk.reply = reply({ ...modelOutput, conditions: [], required_materials: [], deadlines: [loi] });
+    r = await w.post({ ...body("eval-amended-case-2"), input: { ...input, sections } });
+    expect(r.json.output.x_deadline).toEqual({ date: null, time: null, tz: null, status: null, state: "none" });
+    // Two current application deadlines: reported as conflicting, with no date.
+    sdk.reply = reply({ ...modelOutput, conditions: [], required_materials: [], deadlines: [{ ...old, superseded: false }, now] });
+    r = await w.post({ ...body("eval-amended-case-3"), input: { ...input, sections } });
+    expect(r.json.output.x_deadline).toMatchObject({ date: null, state: "conflicting" });
+  });
+
+  it("the evaluation-only clock adapter reads a time and leaves the zone words", () => {
+    for (const [words, time, tz] of [["12:00 noon Central Time", "12:00", "central time"], ["noon ET", "12:00", "et"], ["5:00 p.m. Eastern Time", "17:00", "eastern time"], ["11:59 PM Pacific Time", "23:59", "pacific time"],
+      ["4:30 p.m. local time", "16:30", "local time"], ["12 a.m. ET", "00:00", "et"], ["5 pm", "17:00", null], ["17:00 CET", "17:00", "cet"], ["by 11:59 p.m. ET", "23:59", "et"], ["midnight Eastern", null, null], ["close of business", null, null]] as const)
+      expect([words, clockOf(words)]).toEqual([words, { time, tz }]);
+    expect(clockOf(null)).toEqual({ time: null, tz: null });
   });
 
   it("a duplicate run_id is refused with 402 and no second reservation or model call", async () => {
@@ -163,11 +194,12 @@ describe("POST /api/admin/eval", () => {
 
   it("a model-side failure is 200 with ok false, the reason and what it cost; nothing is presented as output", async () => {
     const w = world();
-    for (const [name, r, reason] of [["refusal", reply(null, "refusal"), "refusal"], ["truncated", reply(modelOutput, "max_tokens"), "truncated"], ["unparsed", reply(null), "malformed"],
-      ["wrong-shape", reply({ conditions: [{ kind: "geography" }] }), "malformed"], ["oversized", reply({ ...modelOutput, questions_for_funder: Array.from({ length: 21 }, () => "?") }), "malformed"]] as const) {
+    for (const [name, r, reason, detail] of [["refusal", reply(null, "refusal"), "refusal", null], ["truncated", reply(modelOutput, "max_tokens", '{"conditions":[{"kind":"geo'), "truncated", null],
+      ["not-json", reply(null, "end_turn", "Here is the review you asked for."), "malformed", "not_json"], ["no-text", { ...reply(null), content: [] }, "malformed", "no_text_block"],
+      ["oversized", reply({ ...modelOutput, questions_for_funder: Array.from({ length: 21 }, () => "?") }), "malformed", "out_of_bounds: more items or longer strings than the review accepts"]] as const) {
       sdk.reply = r;
       const res = await w.post(body(`eval-fail-${name}`));
-      expect([name, res.status, res.json]).toEqual([name, 200, { ok: false, reason, cost_nano: 598_000 }]);
+      expect([name, res.status, res.json]).toEqual([name, 200, { ok: false, reason, detail, cost_nano: 598_000 }]);
     }
     // A provider failure is not a model answer: 502, and the ledger row is unknown with its reservation held.
     sdk.reply = new Error("upstream said something with case text in it");
@@ -176,6 +208,21 @@ describe("POST /api/admin/eval", () => {
     expect(JSON.stringify(down.json)).not.toContain("case text");
     expect(w.ledger().at(-1)).toMatchObject({ run_id: "eval-provider-down", status: "unknown" });
     expect(w.budget().reserved_nano).toBe(1500 * 100 + 6000 * 500);
+  });
+
+  it("a response whose JSON breaks a schema rule is settled and comes back as malformed with a detail, not as an exception", async () => {
+    const w = world();
+    // The answer arrived and was billed: one condition has a kind the schema does not allow, and the match object is missing.
+    sdk.reply = reply({ ...modelOutput, conditions: [cond({ kind: "SECRET MODEL TEXT" })], match: undefined });
+    const r = await w.post(body("eval-schema-miss-1"));
+    expect(r.status).toBe(200);
+    expect(r.json).toEqual({ ok: false, reason: "malformed", detail: "schema: conditions.0.kind invalid_value; match invalid_type", cost_nano: 598_000 });
+    expect(JSON.stringify(r.json)).not.toContain("SECRET");   // paths and rule codes only, never what the model wrote
+    // Settled from usage: the reservation is gone, the cost is recorded, and the row is not left "unknown".
+    expect(w.ledger()).toEqual([{ run_id: "eval-schema-miss-1", purpose: "eval", model: "claude-haiku-5-5", prompt_version: PROMPT_VERSION, status: "settled",
+      reserved_nano: 1500 * 100 + 6000 * 500, settled_nano: 598_000, input_tokens: 1480, output_tokens: 900 }]);
+    expect(w.budget()).toEqual({ reserved_nano: 0, settled_nano: 598_000 });
+    expect(w.raw.prepare("SELECT COUNT(*) AS n FROM reviews").get()).toEqual({ n: 0 });
   });
 
   it("validates the body and keeps the 16 KB limit", async () => {
