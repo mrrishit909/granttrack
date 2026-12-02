@@ -11,7 +11,7 @@ vi.mock("@anthropic-ai/sdk", () => {
     constructor(o: { timeout: number }) { sdk.timeoutMs = o.timeout; }
     messages = {
       countTokens: async () => ({ input_tokens: 1200 }),
-      parse: () => { sdk.parseCalls++; return new Promise(() => {}); },   // a slow client: the answer never arrives
+      create: () => { sdk.parseCalls++; return new Promise(() => {}); },   // a slow client: the answer never arrives
     };
   }
   return { default: Anthropic };

@@ -293,6 +293,7 @@ function AddTask({ p, off, add }: { p: PlanView; off: boolean; add: (body: objec
 
 /* ---------- one opportunity: rules beside evidence, then three separate judgments, then the decision ---------- */
 
+const DATE_WORD = { confirmed: "Confirmed", tentative: "Tentative", superseded: "Superseded", conflicting: "Conflicting" } as const;
 const KIND: Record<string, string> = { entity_type: "Entity type", geography: "Geography", population: "Who is served", match: "Match", other: "Other rule" };
 const VERDICT = { met: ["Met", "v-met"], not_met: ["Not met", "v-not"], unknown: ["Unknown", "v-unknown"] } as const;
 
@@ -368,6 +369,11 @@ export function OppColumn({ v, set, reload, after }: { v: Opp; set: (d: Opp) => 
       </div>
     ) : <>
       {rv.recorded && <p className="recorded">{session!.recorded_label}</p>}
+      <p className="small quiet" data-caveat>"Verified" means the quoted sentence is in the guidance, word for word. It does not mean the sentence supports the verdict beside it: read each one.</p>
+      {rv.deadline_check && !rv.stale && rv.deadline_check.state !== "none" && !rv.deadline_check.agrees && (
+        <p className="flag" data-deadline-check>{rv.deadline_check.state === "one" ? `The guidance gives the application deadline as ${fmtDate(rv.deadline_check.date!, true)}; the notice lists ${cur.deadline_date ? fmtDate(cur.deadline_date, true) : "none"}. Confirm which is right.`
+          : rv.deadline_check.state === "conflicting" ? "The guidance gives more than one application deadline. Confirm with the funder before planning to either."
+          : "The guidance states an application deadline that could not be read as a date. Confirm it by hand."}</p>)}
       {rv.stale && (
         <div className="stale" data-stale>
           <p><strong>Stale.</strong> Reviewed against notice v{rv.version}. The notice is now v{cur.version}{cur.amendment_label ? ` (${cur.amendment_label})` : ""}. Pursue cannot be recorded until v{cur.version} is reviewed.</p>
@@ -396,9 +402,12 @@ export function OppColumn({ v, set, reload, after }: { v: Opp; set: (d: Opp) => 
           <summary>{rv.deadlines.length} date{rv.deadlines.length === 1 ? "" : "s"} and {rv.required_materials.length} required material{rv.required_materials.length === 1 ? "" : "s"} found in the guidance</summary>
           <ul>{rv.deadlines.map((d, n) => (
             <li key={n} data-date={d.date ?? "refused"}><strong>{d.label}:</strong> written as <q>{d.date_as_written}</q>{d.time_as_written ? <>, time as published <q>{d.time_as_written}</q></> : ""}.{" "}
-              {d.date ? <>Stored as <span className={`tag ${d.status}`}>{fmtDate(d.date, true)} {Word[d.status]}</span>{d.kind === "date_only" ? ", date only." : d.kind === "date_time_zone" ? ". The time is kept as text and is not part of the date." : ", estimated."}</>
+              {d.date ? <>Stored as <span className={`tag ${d.status === "confirmed" ? "confirmed" : d.status === "tentative" ? "tentative" : "was"}`}>{fmtDate(d.date, true)} {DATE_WORD[d.status]}</span>
+                  {d.status === "superseded" ? ". A later statement in the guidance replaces this date. It is not the current deadline." : d.status === "conflicting" ? <span className="flag">The guidance gives more than one application deadline. Confirm with the funder.</span>
+                    : d.kind === "date_only" ? ", date only." : d.time_as_written ? ". The time is kept as text and is not part of the date." : ", estimated."}</>
+                : d.candidates.length ? <span className="flag">Needs confirmation: {d.candidates.map((x) => fmtDate(x, true)).join(" or ")}. No date stored.</span>
                 : <span className="flag">No date stored: {d.refused}.</span>}</li>))}</ul>
-          <ul>{rv.required_materials.map((r, n) => <li key={n}>{r.item}{r.verified ? ` (section ${r.section_no})` : <span className="flag">Not verified: {r.note}.</span>}</li>)}</ul>
+          <ul>{rv.required_materials.map((r, n) => <li key={n} data-on-file={r.on_file}>{r.item}{!r.verified ? <span className="flag">Not verified: {r.note}.</span> : r.on_file ? <span className="quiet"> On file: {r.evidence_title ?? r.evidence_id}.</span> : <span className="quiet"> Not on file.</span>}</li>)}</ul>
         </details>)}
     </>}
 

@@ -25,8 +25,17 @@ Stated plainly, as of this commit.
 - Deadlines with a published time: the columns exist and are shown if present, but the ICS export writes an all-day event for them.
 - Reminders are derived and shown, and exported as calendar alarms. Nothing sends an email or a notification.
 - Share links, data export for a whole workspace, a self-service delete button.
-- An evaluation corpus and any measured accuracy figure.
+- Held-out evaluation results. A development run of 12 synthetic cases has been scored by an independent evaluator; it is too small to give rates.
 - Billing. `/pricing` states a hypothesis and collects pilot interest only.
+
+## What a verified quote does and does not show
+
+- "Verified" means the quoted sentence is in the stored guidance, in the section named, exactly once. It does not mean the sentence supports the verdict, the match reading or the document requirement shown beside it. A model can quote a real sentence that merely mentions the topic, or one that tells a reader what to report, and it will verify. The screen says this next to every review, and the reviewer has to read each quote.
+- The same holds for "not met": it needs a real evidence record or a profile field with a value, but code cannot tell whether that record actually contradicts the rule.
+- "On file" for a required document means the model named a supplied evidence record as that document and the requirement's quote verified. Code does not open the record to check it is the right document or that it is current.
+- "Superseded" and the role of a date (application deadline or something else) come from the model. Code only checks consistency: a superseded date needs a current one of the same role, and two current application deadlines on different days are shown as conflicting. A model that marks nothing as superseded produces a conflict for a person to resolve, not a wrong date.
+- A numeric date is read only when one reading is possible or the notice states its format in words. Notices that use `03/04/2027` without saying which way round will need a person every time.
+- Dates the model writes in its own words are removed when they are not in the source. Dates without a year, or written as words ("the end of next June"), are not caught.
 
 ## Known rough edges
 

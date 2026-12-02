@@ -24,12 +24,12 @@ async function setup() {
   const add = raw.prepare("INSERT INTO guidance_sections VALUES ('w1', ?, 1, ?, ?, ?)");
   add.run(B, 5, "Reporting", "Grantees must submit a final report. Reports are due Thursday, January 22, 2027. Grantees must submit a final report.");
   add.run(B, 6, "Close-out", "Grantees must submit a final report. Proposals close on March 12, 2027 at 5:00 p.m. Central Time. Applicants must employ at least five full-time staff.");
-  const review = (ex: unknown) => applyReview(db, { ws: "w1", externalId: B, version: 1, runId: "t", model: "test", promptVersion: "eligibility-v2", mode: "recorded", at: "2026-11-30T00:00:00Z" }, Extraction.parse(ex));
+  const review = (ex: unknown) => applyReview(db, { ws: "w1", externalId: B, version: 1, runId: "t", model: "test", promptVersion: "eligibility-v3", mode: "recorded", at: "2026-11-30T00:00:00Z" }, Extraction.parse(ex));
   return { raw, db, review, view: async () => (await opportunityView(db, "w1", B))! };
 }
 const base = { conditions: [], match: { percent_as_written: null, basis: "ambiguous", section_no: null, quote: null }, deadlines: [], required_materials: [], unknowns: [], questions_for_funder: [] };
 const cond = (o: object) => ({ kind: "other", section_no: 2, quote: "Open to tax-exempt arts organizations.", requirement: "R", evidence_id: null, profile_field: null, assessment: "unknown", rationale: "why", question: null, ...o });
-const due = (o: object) => ({ label: "Deadline", section_no: 6, quote: "Proposals close on March 12, 2027 at 5:00 p.m. Central Time.", date_as_written: "March 12, 2027", time_as_written: null, kind: "date_only", ...o });
+const due = (o: object) => ({ label: "Deadline", section_no: 6, quote: "Proposals close on March 12, 2027 at 5:00 p.m. Central Time.", date_as_written: "March 12, 2027", time_as_written: null, kind: "date_only", role: "other", superseded: false, ...o });
 
 describe("a repeated sentence can be quoted when the section pins down one occurrence", () => {
   const sections = new Map([[1, "Applicants must be public charities. Budgets are due in May."], [2, "Applicants must be public charities. Applicants must be public charities."], [3, "Budgets are due in May, as noted."]]);
@@ -53,11 +53,11 @@ describe("a repeated sentence can be quoted when the section pins down one occur
   });
   it("in a stored review: the same sentence verifies in section 6, and is refused in section 5 and with no section", async () => {
     const w = await setup(), q = "Grantees must submit a final report.";
-    await w.review({ ...base, conditions: [cond({ section_no: 6, quote: q }), cond({ section_no: 5, quote: q })], required_materials: [{ item: "Final report", section_no: null, quote: q }, { item: "Final report", section_no: 6, quote: q }] });
+    await w.review({ ...base, conditions: [cond({ section_no: 6, quote: q }), cond({ section_no: 5, quote: q })], required_materials: [{ item: "Final report", section_no: null, quote: q, evidence_id: null }, { item: "Final report", section_no: 6, quote: q, evidence_id: null }] });
     const v = await w.view();
     expect(v.conditions.map((c) => [c.section_no, c.span_status, c.span_note])).toEqual([[6, "verified", null], [5, "ambiguous", "appears 2 times in section 5"]]);
     expect(v.sections.find((s) => s.section_no === 6)!.text.slice(v.conditions[0]!.span!.start, v.conditions[0]!.span!.end)).toBe(q);
-    expect(v.review!.required_materials).toEqual([{ item: "Final report", section_no: null, quote: q, verified: false, note: "appears 3 times, section needed" }, { item: "Final report", section_no: 6, quote: q, verified: true, note: null }]);
+    expect(v.review!.required_materials).toMatchObject([{ item: "Final report", section_no: null, quote: q, verified: false, note: "appears 3 times, section needed", on_file: false }, { item: "Final report", section_no: 6, quote: q, verified: true, note: null, on_file: false }]);
   });
 });
 
@@ -66,8 +66,10 @@ describe("dates and required materials are extracted with quotes; code stores a 
     const w = await setup();
     const a = (await opportunityView(w.db, "w1", "RCF-YCF-2027"))!.review!;
     expect(a.deadlines).toEqual([
-      { label: "Application deadline", section_no: 5, quote: "Applications are due Friday, January 22, 2027.", date_as_written: "Friday, January 22, 2027", time_as_written: null, kind: "date_only", verified: true, date: "2027-01-22", refused: null, status: "confirmed" },
-      { label: "Decisions", section_no: 5, quote: "Decisions are expected in April 2027.", date_as_written: "April 2027", time_as_written: null, kind: "anticipated", verified: true, date: null, refused: "not a full calendar date (day, month and year)", status: "tentative" }]);
+      { label: "Application deadline", section_no: 5, quote: "Applications are due Friday, January 22, 2027.", date_as_written: "Friday, January 22, 2027", time_as_written: null, kind: "date_only", role: "application_deadline", superseded: false, candidates: [], verified: true, date: "2027-01-22", refused: null, status: "confirmed" },
+      { label: "Decisions", section_no: 5, quote: "Decisions are expected in April 2027.", date_as_written: "April 2027", time_as_written: null, kind: "anticipated", role: "other", superseded: false, candidates: [], verified: true, date: null, refused: "not a full calendar date (day, month and year)", status: "tentative" }]);
+    expect(a.deadline_check).toEqual({ state: "one", date: "2027-01-22", status: "confirmed", agrees: true });
+    expect(a.required_materials.filter((m) => m.on_file).map((m) => [m.item, m.evidence_title])).toEqual([["IRS determination letter", "IRS determination letter, 2014"], ["Most recent Form 990", "Form 990, FY2025"], ["Audited financial statements", "Audited financial statements, FY2025"]]);
     expect(a.required_materials).toHaveLength(8);
     expect(a.required_materials.every((m) => m.verified && m.section_no === 4)).toBe(true);
     expect(a.required_materials.map((m) => m.item)).toContain("Two letters of support");
@@ -157,5 +159,96 @@ describe("no match required is a claim that needs its sentence", () => {
     // An unverified claim of any other basis is treated the same way.
     await w.review({ ...base, match: { percent_as_written: "20%", basis: "total_project_cost", section_no: 3, quote: "A match of 20% of total project cost is required." } });
     expect((await w.view()).review!.match_read).toMatchObject({ basis: "not_stated", claimed: "total_project_cost", note: "not found in the guidance" });
+  });
+});
+
+describe("round after the first live evaluation", () => {
+  it("a superseded deadline is never shown as current, and two current application deadlines are a conflict, not a choice", async () => {
+    const w = await setup();
+    w.raw.prepare("INSERT INTO guidance_sections VALUES ('w1', ?, 1, 7, 'Amendment 1', 'The deadline in Section 6 is replaced: proposals now close on March 26, 2027. Letters of intent were due January 15, 2027.')").run(B);
+    const old = due({ label: "Proposals close", role: "application_deadline", superseded: true }), amended = due({ label: "New closing date", section_no: 7, quote: "The deadline in Section 6 is replaced: proposals now close on March 26, 2027.", date_as_written: "March 26, 2027", role: "application_deadline" });
+    const loi = due({ label: "Letters of intent", section_no: 7, quote: "Letters of intent were due January 15, 2027.", date_as_written: "January 15, 2027", role: "other" });
+    // The amended date is found whatever the labels say and wherever it sits in the list; the letter of intent is never the deadline.
+    for (const order of [[loi, old, amended], [amended, loi, old]]) {
+      const r = await w.review({ ...base, deadlines: order });
+      expect(r).toMatchObject({ dates: 3, dates_stored: 3, dates_superseded: 1, dates_to_confirm: 0 });
+      const v = (await w.view()).review!;
+      expect(Object.fromEntries(v.deadlines.map((d) => [d.date, d.status]))).toEqual({ "2027-01-15": "confirmed", "2027-03-12": "superseded", "2027-03-26": "confirmed" });
+      // The guidance's deadline is set beside the notice's listed one (12 March in the fixture). They differ, and the view says so.
+      expect(v.deadline_check).toEqual({ state: "one", date: "2027-03-26", status: "confirmed", agrees: false });
+    }
+    // Both left as current: neither is settled.
+    await w.review({ ...base, deadlines: [{ ...old, superseded: false }, amended] });
+    let v = (await w.view()).review!;
+    expect(v.deadlines.map((d) => d.status)).toEqual(["conflicting", "conflicting"]);
+    expect(v.deadline_check).toEqual({ state: "conflicting", date: null, status: null, agrees: false });
+    // "Superseded" with nothing current to replace it is not accepted.
+    await w.review({ ...base, deadlines: [old] });
+    v = (await w.view()).review!;
+    expect(v.deadlines[0]).toMatchObject({ superseded: false, status: "confirmed" });
+    // The same day stated twice is one deadline, not a conflict. No application deadline at all is "none".
+    await w.review({ ...base, deadlines: [amended, { ...amended, label: "Restated" }] });
+    expect((await w.view()).review!.deadline_check).toMatchObject({ state: "one", date: "2027-03-26" });
+    await w.review({ ...base, deadlines: [loi] });
+    expect((await w.view()).review!.deadline_check).toMatchObject({ state: "none", date: null });
+  });
+
+  it("a numeric date is stored when it has one reading and left for confirmation when it has two", async () => {
+    const w = await setup();
+    const add = w.raw.prepare("INSERT INTO guidance_sections VALUES ('w1', ?, 1, ?, ?, ?)");
+    add.run(B, 7, "Timeline", "Estimated application due date: 06/30/2027. Site visits begin 03/04/2027.");
+    const est = due({ label: "Estimated due date", section_no: 7, quote: "Estimated application due date: 06/30/2027.", date_as_written: "06/30/2027", kind: "anticipated", role: "application_deadline" });
+    const amb = due({ label: "Site visits", section_no: 7, quote: "Site visits begin 03/04/2027.", date_as_written: "03/04/2027" });
+    expect(await w.review({ ...base, deadlines: [est, amb] })).toMatchObject({ dates_stored: 1, dates_to_confirm: 1 });
+    let d = (await w.view()).review!.deadlines;
+    expect(d[0]).toMatchObject({ date: "2027-06-30", status: "tentative", candidates: [], refused: null });
+    expect(d[1]).toMatchObject({ date: null, candidates: ["2027-03-04", "2027-04-03"], refused: "could be Thu 4 Mar 2027 or Sat 3 Apr 2027: confirm which" });
+    // An ambiguous application deadline is "unreadable": the view asks for confirmation instead of offering a date.
+    await w.review({ ...base, deadlines: [{ ...amb, role: "application_deadline" }] });
+    expect((await w.view()).review!.deadline_check).toEqual({ state: "unreadable", date: null, status: null, agrees: false });
+    // Only a notice that states its format in words settles it.
+    add.run(B, 8, "Format", "All dates in this notice are written MM/DD/YYYY.");
+    await w.review({ ...base, deadlines: [amb] });
+    d = (await w.view()).review!.deadlines;
+    expect(d[0]).toMatchObject({ date: "2027-03-04", candidates: [] });
+  });
+
+  it("an anticipated deadline keeps the time the sentence states, as words", async () => {
+    const w = await setup();
+    await w.review({ ...base, deadlines: [due({ kind: "anticipated", time_as_written: "5:00 p.m. Central Time", role: "application_deadline" })] });
+    expect((await w.view()).review!.deadlines[0]).toMatchObject({ date: "2027-03-12", time_as_written: "5:00 p.m. Central Time", status: "tentative" });
+  });
+
+  it("a date in the model's own words that is not in what it was shown is removed; a copied date is kept", async () => {
+    const w = await setup();
+    const r = await w.review({ ...base,
+      conditions: [cond({ rationale: "The Form 990 covers FY2025. Whether FY2026 (ended 30 June 2026) has been filed is not shown. Proposals close on March 12, 2027.", question: "Was a return filed for the year to June 30, 2026?" })],
+      unknowns: [{ topic: "Fiscal year", why: "The next year would end 2026-06-30." }], questions_for_funder: ["Is March 12, 2027 firm?", "Will you accept a return dated 07/15/2026?"] });
+    expect(r.dates_removed_from_text).toBe(4);
+    const v = await w.view();
+    expect(v.conditions[0]!.rationale).toBe("The Form 990 covers FY2025. Whether FY2026 (ended [a date that is not in the source was removed]) has been filed is not shown. Proposals close on March 12, 2027.");
+    expect(v.conditions[0]!.question).toBe("Was a return filed for the year to [a date that is not in the source was removed]?");
+    expect(v.review!.unknowns[0]!.why).toBe("The next year would end [a date that is not in the source was removed].");
+    expect(v.review!.questions).toEqual(["Is March 12, 2027 firm?", "Will you accept a return dated [a date that is not in the source was removed]?"]);
+    // A date that is in an evidence record is in the source: writing it in another form is copying, not computing.
+    w.raw.exec("UPDATE evidence_items SET body = body || ' Fiscal year ended 30 June 2025.' WHERE workspace_id = 'w1' AND id = 'EV-05'");
+    await w.review({ ...base, conditions: [cond({ rationale: "The return is for the year ended June 30, 2025 (06/30/2025)." })] });
+    expect((await w.view()).conditions[0]!.rationale).toBe("The return is for the year ended June 30, 2025 (06/30/2025).");
+    expect(REVIEW_SYSTEM).toContain("mention a calendar date only if that same date appears in the supplied text. Never work out a date from another one");
+  });
+
+  it("a required document is on file only when a real evidence record is named as that document", async () => {
+    const w = await setup(), q = "Applicants must employ at least five full-time staff.";
+    const r = await w.review({ ...base, required_materials: [{ item: "Determination letter", section_no: 6, quote: q, evidence_id: "EV-01" }, { item: "Insurance certificate", section_no: 6, quote: q, evidence_id: null },
+      { item: "Made-up record", section_no: 6, quote: q, evidence_id: "EV-99" }, { item: "Unverified", section_no: 6, quote: "A sentence that is not in the guidance at all.", evidence_id: "EV-01" }] });
+    expect(r).toMatchObject({ materials: 4, materials_unverified: 1, materials_not_on_file: 3 });
+    expect((await w.view()).review!.required_materials.map((m) => [m.item, m.on_file, m.evidence_id, m.evidence_title])).toEqual([
+      ["Determination letter", true, "EV-01", "IRS determination letter, 2014"], ["Insurance certificate", false, null, null], ["Made-up record", false, null, null], ["Unverified", false, "EV-01", "IRS determination letter, 2014"]]);
+  });
+
+  it("the prompt asks for role and superseded, and says what a quote does and does not show", () => {
+    expect(REVIEW_SYSTEM).toContain('Set "role" to "application_deadline" only for the date the full application or proposal is due');
+    expect(REVIEW_SYSTEM).toContain('the replaced date with "superseded": true and the new date with "superseded": false');
+    expect(REVIEW_SYSTEM).toContain("A quote shows only that the sentence is in the guidance.");
   });
 });
