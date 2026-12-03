@@ -320,6 +320,11 @@ export function OppColumn({ v, set, reload, after }: { v: Opp; set: (d: Opp) => 
       tell(verdict ? `Confirmed as ${verdict === "met" ? "met" : "not met"} by ${session!.member.display_name}. Logged.` : "Confirmation removed. Logged."); after(); }
     catch (e) { failed(e); }
   };
+  const toChecklist = async () => {
+    try { const r = await api<{ added: number }>(`/api/pursuits/${id}/materials/from-review`, "POST");
+      tell(r.added ? `${r.added} item${r.added === 1 ? "" : "s"} added to the checklist under "Gather required attachments". Logged.` : "Every verified item is already on the checklist."); after(); }
+    catch (e) { failed(e); }
+  };
 
   const finish = async (job: Job) => {
     while (job.status === "queued" || job.status === "running") { await sleep(400); job = (await api<{ job: Job }>(`/api/jobs/${job.id}`)).job; }
@@ -431,6 +436,8 @@ export function OppColumn({ v, set, reload, after }: { v: Opp; set: (d: Opp) => 
                 : d.candidates.length ? <span className="flag">Needs confirmation: {d.candidates.map((x) => fmtDate(x, true)).join(" or ")}. No date stored.</span>
                 : <span className="flag">No date stored: {d.refused}.</span>}</li>))}</ul>
           <ul>{rv.required_materials.map((r, n) => <li key={n} data-on-file={r.on_file}>{r.item}{!r.verified ? <span className="flag">Not verified: {r.note}.</span> : r.on_file ? <span className="quiet"> On file: {r.evidence_title ?? r.evidence_id}.</span> : <span className="quiet"> Not on file.</span>}</li>)}</ul>
+          {v.pursuit && rv.required_materials.some((r) => r.verified) && (
+            <button type="button" className="btn" disabled={!canEdit} onClick={() => void toChecklist()}>Add the verified materials to the checklist</button>)}
         </details>)}
     </>}
 

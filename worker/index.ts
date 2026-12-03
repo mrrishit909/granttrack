@@ -498,6 +498,30 @@ app.post("/api/pursuits/:id/materials", async (c) => {
   await audit(s, "material.create", mid, b.data);
   return c.json({ id: mid, materials: await materialsView(s.db, s.ws, id, s) }, 201);
 });
+// The review's verified required materials become checklist rows, once each. They hang off the starter task that gathers
+// attachments (its owner and date become theirs); a plan without that task gets a 422 and the person adds items by hand.
+// Unverified items are never copied: their sentence was not found in the guidance.
+app.post("/api/pursuits/:id/materials/from-review", async (c) => {
+  const s = c.var.s, id = c.req.param("id");
+  if (!canEdit(s)) return denied(c);
+  if (!(await getPursuit(s.db, s.ws, id))) return noPursuit(c);
+  const rv = await s.db.first<{ materials: string }>("SELECT materials FROM reviews WHERE workspace_id = ? AND external_id = ? ORDER BY opp_version DESC LIMIT 1", s.ws, id);
+  if (!rv) return fail(c, 409, "not_reviewed", "Run the eligibility review first. It lists the materials the guidance asks for.");
+  const task = await s.db.first<{ id: string }>("SELECT id FROM tasks WHERE workspace_id = ? AND external_id = ? AND title = 'Gather required attachments'", s.ws, id);
+  if (!task) return fail(c, 422, "no_task", "This plan has no \"Gather required attachments\" task. Add the items by hand and choose the task that produces each.");
+  const have = new Set((await s.db.all<{ title: string }>("SELECT title FROM materials WHERE workspace_id = ? AND external_id = ?", s.ws, id)).map((m) => m.title.toLowerCase()));
+  const found = (JSON.parse(rv.materials) as { item: string; verified?: boolean; on_file?: boolean }[]).filter((m) => m.verified && !have.has(m.item.trim().slice(0, 200).toLowerCase()));
+  let added = 0;
+  for (const m of found) {
+    if (await full(s, "materials", id)) break;
+    const mid = newId("M"), title = m.item.trim().slice(0, 200);
+    await s.db.run("INSERT INTO materials (workspace_id, id, external_id, task_id, kind, title, status) VALUES (?,?,?,?,?,?,?)", s.ws, mid, id, task.id, "attachment", title, m.on_file ? "in_hand" : "missing");
+    have.add(title.toLowerCase());
+    added++;
+  }
+  await audit(s, "material.from_review", id, { added });
+  return c.json({ added, materials: await materialsView(s.db, s.ws, id, s) }, added ? 201 : 200);
+});
 app.delete("/api/materials/:id", async (c) => {
   if (!canEdit(c.var.s)) return denied(c);
   const r = await remove(c, "materials", "material.delete");
