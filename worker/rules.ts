@@ -213,6 +213,43 @@ export function effectiveVerdict(assessment: Verdict, spanVerified: boolean, sup
   return assessment;
 }
 
+/* ---------- a sentence that limits or excludes ---------- */
+
+// Words that make a sentence a limit on who may apply rather than a plain description. A condition quoted from such a
+// sentence is never shown as plainly "met" on the model's word: it is held as unknown until a person confirms it.
+// The list errs toward asking. Known false alarms: "not only ... but also", "only one application per organization",
+// an "unless" clause about something other than the applicant, and limits on activities ("funds may not be used for").
+// Each costs one confirmation; a missed limit could cost a wasted application.
+const RESTRICT: [RegExp, string][] = [[/\bonly\b/i, "only"], [/\bsolely\b/i, "solely"], [/\bexclusively\b/i, "exclusively"], [/\bmay not\b/i, "may not"], [/\bmust not\b/i, "must not"],
+  [/\bshall not\b/i, "shall not"], [/\bcan ?not\b/i, "cannot"], [/\b(?:not eligible|ineligible)\b/i, "not eligible"], [/\bexcept\b/i, "except"], [/\bunless\b/i, "unless"],
+  [/\bexclud(?:e|es|ed|ing)\b/i, "excluded"], [/\bprohibit(?:s|ed)?\b/i, "prohibited"], [/\b(?:limited|restricted) to\b/i, "limited to"], [/\bno more than\b/i, "no more than"], [/\bother than\b/i, "other than"]];
+export const restrictiveWords = (quote: string): string[] => RESTRICT.filter(([re]) => re.test(quote)).map(([, word]) => word);
+
+/* ---------- pasted guidance, cut into the numbered sections quotes are checked against ---------- */
+
+export const MAX_SECTION_CHARS = 6000, MAX_SECTIONS = 60;
+// Paragraphs are separated by blank lines. A short first line with no sentence ending, followed by more text, is taken as a heading.
+// Nothing is rewritten: every character of every paragraph is kept, so a quote from the pasted text can be found again.
+export function splitGuidance(text: string): { section_no: number; heading: string; text: string }[] {
+  const paras = text.replace(/\r\n?/g, "\n").split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  const isHeading = (line: string) => line.length <= 90 && !/[.;:?!,]$/.test(line) && /[A-Za-z]/.test(line);
+  const out: { heading: string | null; text: string }[] = [];
+  for (let i = 0; i < paras.length; i++) {
+    const p = paras[i]!, nl = p.indexOf("\n"), first = nl < 0 ? p : p.slice(0, nl).trim(), rest = nl < 0 ? "" : p.slice(nl + 1).trim();
+    if (isHeading(first) && rest) out.push({ heading: first, text: rest });                      // heading and body in one paragraph
+    else if (isHeading(p) && nl < 0 && i + 1 < paras.length) out.push({ heading: p, text: "" });  // heading alone: the following paragraphs are its body
+    else if (out.length && (out.at(-1)!.text === "" || out.at(-1)!.text.length + p.length + 2 <= MAX_SECTION_CHARS)) out.at(-1)!.text += (out.at(-1)!.text ? "\n\n" : "") + p;
+    else out.push({ heading: null, text: p });
+  }
+  // A section longer than the cap is cut at paragraph or line ends, never mid-line unless one line is itself too long.
+  const cut = (t: string): string[] => { const parts: string[] = []; let cur = "";
+    for (const line of t.split("\n")) { for (let l = line; ; l = l.slice(MAX_SECTION_CHARS)) { const piece = l.slice(0, MAX_SECTION_CHARS);
+      if (cur && cur.length + piece.length + 1 > MAX_SECTION_CHARS) { parts.push(cur); cur = ""; } cur += (cur ? "\n" : "") + piece; if (l.length <= MAX_SECTION_CHARS) break; } }
+    if (cur) parts.push(cur); return parts; };
+  return out.filter((s) => s.text).flatMap((s) => cut(s.text).map((t, k) => ({ heading: s.heading ? (k ? `${s.heading} (continued)` : s.heading) : null, text: t })))
+    .map((s, i) => ({ section_no: i + 1, heading: (s.heading ?? `Part ${i + 1}`).slice(0, 200), text: s.text }));
+}
+
 /* ---------- a date as the guidance wrote it, turned into a calendar date by code or refused ---------- */
 
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];

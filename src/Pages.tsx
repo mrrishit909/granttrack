@@ -4,6 +4,7 @@ import fixture from "../fixtures/synthetic-case.json";
 import { ApiError, Word, api, fmtDate, fmtStamp, pct, usd, useApi, type DecisionSnapshot, type ExportSnapshot, type Feed, type MaterialsView, type OpportunityView, type PlanView, type Source } from "./api";
 import { ConfirmDelete, Failure, Link, navigate, useApp } from "./main";
 import { Exports, OppColumn } from "./Season";
+import { AddEvidence, NoNotice, PasteNotice, usePrimary } from "./Pilot";
 
 const A = fixture.ids.riverbend;
 const Loading = ({ what }: { what: string }) => <div className="wrap"><p className="state loading" aria-busy="true">Loading {what}</p></div>;
@@ -19,10 +20,12 @@ function sourceWords(s: Source): ReactNode {
 }
 
 export function Notices({ url }: { url: URL }) {
-  const { say, canEdit, readOnlyWhy } = useApp();
+  const { session, say, canEdit, readOnlyWhy } = useApp();
+  const pilot = session!.workspace.kind === "pilot";
   const feed = useApi<Feed>("/api/opportunities");
-  const id = url.searchParams.get("id") ?? A, gv = url.searchParams.get("v");
-  const opp = useApi<OpportunityView>(`/api/opportunities/${encodeURIComponent(id)}${gv ? `?guidance_version=${encodeURIComponent(gv)}` : ""}`);
+  // The sample opens on Riverbend. A pilot opens on the notice in the URL, or its first one, or nothing yet.
+  const id = url.searchParams.get("id") ?? (pilot ? feed.data?.opportunities[0]?.external_id ?? null : A), gv = url.searchParams.get("v");
+  const opp = useApi<OpportunityView>(id ? `/api/opportunities/${encodeURIComponent(id)}${gv ? `?guidance_version=${encodeURIComponent(gv)}` : ""}` : null);
   const [msg, setMsg] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [feedMsg, setFeedMsg] = useState("");
@@ -53,10 +56,19 @@ export function Notices({ url }: { url: URL }) {
   const shown = feed.data.opportunities.filter((o) => !o.dismissed), gone = feed.data.opportunities.filter((o) => o.dismissed);
   return (
     <div className="wrap page">
-      <h1 tabIndex={-1}>Notices and sources</h1>
+      <h1 tabIndex={-1}>{pilot ? "Funding notices" : "Notices and sources"}</h1>
+      {pilot && (
+        <section aria-labelledby="paste-h" className="paste-sec">
+          <h2 id="paste-h">Paste a funding notice</h2>
+          {/* Open until the first notice is stored; after that it folds away so the notice being read comes first. */}
+          <details className="adder" open={feed.data.opportunities.length === 0} key={feed.data.opportunities.length}>
+            <summary>{feed.data.opportunities.length ? "Paste another notice" : "Notice details and guidance text"}</summary>
+            <PasteNotice onDone={(newId) => { void feed.reload(); navigate(`/notices?id=${newId}`); }} />
+          </details>
+        </section>)}
       <div className="panes">
       <div className="pane-list">
-      <section aria-labelledby="src-h">
+      {!pilot && <section aria-labelledby="src-h">
         <h2 id="src-h">Sources</h2>
         <ul className="sources">
           {feed.data.sources.map((s) => (
@@ -69,18 +81,18 @@ export function Notices({ url }: { url: URL }) {
         </ul>
         {!canEdit && <p className="small why">{readOnlyWhy}</p>}
         <p className="small quiet">This build ships a fictional snapshot and makes no request to Grants.gov. The importer keeps every notice version by external ID and version number.</p>
-      </section>
+      </section>}
 
       <section aria-labelledby="feed-h">
         <h2 id="feed-h">Funding feed</h2>
         <p className="small" role="status" data-feed-msg>{feedMsg}</p>
-        {!shown.length ? <p className="quiet">Nothing in the feed. Check a source for updates, or restore a dismissed notice below.</p> : (
+        {!shown.length ? <p className="quiet">{pilot ? "No notices yet. Paste one above." : "Nothing in the feed. Check a source for updates, or restore a dismissed notice below."}</p> : (
           <ul className="feed">
             {shown.map((o) => (
               <li key={o.external_id} className={o.external_id === id ? "on" : undefined} data-feed={o.external_id}>
                 <p className="illus">{o.funder_name} · {o.external_id}</p>
                 <h3>{o.title}</h3>
-                <p className="small">{o.award_text}. Closes {o.deadline_date ? fmtDate(o.deadline_date, true) : "not stated"} <Status s={o.deadline_status} /> <span className="quiet">{o.deadline_note}</span></p>
+                <p className="small">{o.award_text ? `${o.award_text}. ` : ""}Closes {o.deadline_date ? fmtDate(o.deadline_date, true) : "not stated"} <Status s={o.deadline_status} /> <span className="quiet">{o.deadline_note}</span></p>
                 <p className="small quiet">Notice v{o.version}{o.amendment_label ? ` (${o.amendment_label})` : ""}, {o.version_count} version{o.version_count === 1 ? "" : "s"} kept. {o.saved ? <><strong>Saved.</strong> {o.reviewed_version == null ? "Not reviewed." : o.reviewed_version === o.version ? "Eligibility reviewed." : `Review is stale: made on v${o.reviewed_version}.`} Decision: {o.decision}.</> : "Not saved."}</p>
                 <p className="feed-acts">
                   <Link to={`/notices?id=${o.external_id}`} aria-current={o.external_id === id ? "page" : undefined}>Read the guidance<span className="sr"> for {o.title}</span></Link>
@@ -102,6 +114,7 @@ export function Notices({ url }: { url: URL }) {
       <section aria-labelledby="g-h" className="guidance">
         <h2 id="g-h">Guidance</h2>
         {opp.error ? <div role="alert"><p>{opp.error.message}</p><button type="button" className="btn" onClick={() => void opp.reload()}>Try again</button></div>
+          : !id ? <p className="quiet">The guidance you paste appears here, cut into numbered sections.</p>
           : !v ? <p className="loading" aria-busy="true">Loading the guidance</p> : <>
             <p className="illus">{v.current.funder_name}</p>
             <h3>{v.current.title}</h3>
@@ -136,10 +149,12 @@ export function Notices({ url }: { url: URL }) {
 
 /* ---------- materials checklist ---------- */
 
-export function Checklist() {
+export function Checklist({ url }: { url: URL }) {
   const { session, say, canEdit, readOnlyWhy } = useApp();
-  const m = useApi<MaterialsView>(`/api/pursuits/${A}/materials`);
+  const { id: primary, ready } = usePrimary(url.searchParams.get("id"));
+  const m = useApi<MaterialsView>(primary ? `/api/pursuits/${primary}/materials` : null);
   const [msg, setMsg] = useState("");
+  if (ready && !primary) return <NoNotice what="Materials checklist" />;
   if (m.error && !m.data) return <Failure error={m.error} retry={m.reload} />;
   if (!m.data) return <Loading what="the checklist" />;
   const lanes = session!.members.filter((x) => x.plans_work);
@@ -172,7 +187,7 @@ export function Checklist() {
       <p>{d.title}. Funder deadline {fmtDate(d.deadline.date, true)} <Status s={st} />, date only. Each row is due on the date of the workback task that produces it, so the dates follow the deadline.</p>
       <p className="small" role="status" data-msg>{msg}</p>
       {!canEdit && <p className="small why">{readOnlyWhy}</p>}
-      {!d.materials.length ? <p className="quiet">No materials are listed for this opportunity.</p> : (
+      {!d.materials.length ? <p className="quiet">No materials are listed yet. The eligibility review lists the documents the guidance asks for; add the ones you need to track below.</p> : (
         <table className="list">
           <thead><tr><th scope="col">Material</th><th scope="col">Status</th><th scope="col">Owner</th><th scope="col">Due</th></tr></thead>
           <tbody>
@@ -197,18 +212,18 @@ export function Checklist() {
               </tr>))}
           </tbody>
         </table>)}
-      <AddMaterial off={!canEdit} add={(body, done) => void change(`/api/pursuits/${A}/materials`, "POST", body, `${(body as { title: string }).title}: added to the checklist.`).then(done)} />
+      <AddMaterial externalId={primary!} off={!canEdit} add={(body, done) => void change(`/api/pursuits/${primary}/materials`, "POST", body, `${(body as { title: string }).title}: added to the checklist.`).then(done)} />
       <section aria-labelledby="ex-h" className="export">
         <h2 id="ex-h">Export</h2>
-        <Exports externalId={A} />
+        <Exports externalId={primary!} />
       </section>
     </div>
   );
 }
 
 const STATUS: Record<string, string> = { missing: "Missing", requested: "Requested", drafting: "Drafting", in_hand: "In hand" };
-function AddMaterial({ off, add }: { off: boolean; add: (body: object, done: () => void) => void }) {
-  const plan = useApi<PlanView>(`/api/pursuits/${A}/plan`);
+function AddMaterial({ externalId, off, add }: { externalId: string; off: boolean; add: (body: object, done: () => void) => void }) {
+  const plan = useApi<PlanView>(`/api/pursuits/${externalId}/plan`);
   const [title, setTitle] = useState(""), [kind, setKind] = useState("attachment"), [task, setTask] = useState("");
   const [bad, setBad] = useState("");
   const submit = () => {
@@ -349,7 +364,8 @@ export function Records() {
         </section>
         <section aria-labelledby="u-h">
           <h2 id="u-h">Review runs</h2>
-          <p className="small">{use.data.live_available ? "Live review is on for this workspace." : `Live review is off in the sample. ${session!.recorded_label}: reviews here replay a committed recording through the same checks a live result gets.`} Paid calls from this workspace: {use.data.calls.runs}.</p>
+          <p className="small">{session!.workspace.kind === "pilot" ? (session!.live.available ? `Live review is available (${session!.live.model}).` : session!.live.message)
+            : `Live review is off in the sample. ${session!.recorded_label}: reviews here replay a committed recording through the same checks a live result gets.`} Paid calls from this workspace: {use.data.calls.runs}.</p>
           {!use.data.jobs.length ? <p className="quiet small">No review has been run in this workspace.</p>
             : <ul className="log">{use.data.jobs.map((j) => <li key={j.id}><span className="quiet">{fmtStamp(j.created_at)}</span> {j.mode} review of {(JSON.parse(j.input) as { external_id: string }).external_id}: {j.status}{j.error ? ` (${j.error})` : ""}</li>)}</ul>}
         </section>
@@ -366,8 +382,12 @@ const FIELDS: [keyof Profile, string][] = [["legal_name", "Legal name"], ["entit
 const ZONES = ["America/New_York", "America/Chicago", "America/Denver", "America/Phoenix", "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu", "UTC"];
 
 export function Organization() {
-  const { say, canEdit, readOnlyWhy, reload } = useApp();
+  const { session, say, canEdit, readOnlyWhy, reload } = useApp();
+  const pilot = session!.workspace.kind === "pilot";
   const org = useApi<Org>("/api/org");
+  const removeEvidence = async (id: string, title: string) => {
+    try { await api(`/api/evidence/${id}`, "DELETE"); await org.reload(); say(`${title}: deleted. Logged.`); } catch (e) { setBad((e as ApiError).message); }
+  };
   const [form, setForm] = useState<Profile | null>(null);
   const [msg, setMsg] = useState("");
   const [bad, setBad] = useState("");
@@ -411,8 +431,10 @@ export function Organization() {
         <section aria-labelledby="e-h">
           <h2 id="e-h">Evidence records</h2>
           <p className="small quiet">Reusable across opportunities. A rule counts as met only when one of these records shows it.</p>
-          {!org.data.evidence.length ? <p className="quiet">No evidence records yet.</p>
-            : <ul className="evidence">{org.data.evidence.map((e) => <li key={e.id}><span className="illus">{e.id} · {e.kind}</span><b>{e.title}</b><span className="small">{e.body}</span></li>)}</ul>}
+          {!org.data.evidence.length ? <p className="quiet">No evidence records yet.{pilot ? " Add the documents you already hold: a determination letter, your latest return, an audit, a lease. A rule can only be shown as met against one of these." : ""}</p>
+            : <ul className="evidence">{org.data.evidence.map((e) => <li key={e.id} data-evidence={e.id}><span className="illus">{e.id} · {e.kind}</span><b>{e.title}</b><span className="small">{e.body}</span>
+                {pilot && <ConfirmDelete what="record" off={!canEdit} onDelete={() => void removeEvidence(e.id, e.title)} />}</li>)}</ul>}
+          {pilot && <><h3 className="sub">Add an evidence record</h3><AddEvidence onDone={() => void org.reload()} /></>}
         </section>
       </div>
     </div>

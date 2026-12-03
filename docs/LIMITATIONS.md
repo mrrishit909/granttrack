@@ -18,10 +18,10 @@ Stated plainly, as of this commit.
 
 ## Missing
 
-- Sign-in for real users. Only disposable demo workspaces exist; a "pilot" workspace can be created only by hand in the database.
+- Self-serve accounts. A pilot workspace is created by an operator and signed in to with an invite code (see "Pilot workspaces" below).
 - Any connection to Grants.gov or another funding source. The importer seam exists; no fetcher does.
 - File uploads and stored attachments. A checklist item points at an evidence record's text, not a file.
-- Adding or editing evidence records, funders or people; changing capacity hours; more than one plan per workspace on the Season screen (it shows Riverbend).
+- Editing an evidence record (a pilot can add and delete them; the sample cannot), editing funders or people, changing capacity hours.
 - Deadlines with a published time: the columns exist and are shown if present, but the ICS export writes an all-day event for them.
 - Reminders are derived and shown, and exported as calendar alarms. Nothing sends an email or a notification.
 - Share links, data export for a whole workspace, a self-service delete button.
@@ -36,6 +36,28 @@ Stated plainly, as of this commit.
 - "Superseded" and the role of a date (application deadline or something else) come from the model. Code only checks consistency: a superseded date needs a current one of the same role, and two current application deadlines on different days are shown as conflicting. A model that marks nothing as superseded produces a conflict for a person to resolve, not a wrong date.
 - A numeric date is read only when one reading is possible or the notice states its format in words. Notices that use `03/04/2027` without saying which way round will need a person every time.
 - Dates the model writes in its own words are removed when they are not in the source. Dates without a year, or written as words ("the end of next June"), are not caught.
+
+## A "met" row can rest on a sentence that needs reading
+
+- "Met" needs two things from code: a verified quote, and an evidence record that exists and that the model named. Code does not judge whether the record really shows what the sentence asks. Read the sentence and the record before relying on a "met".
+- **The rule for sentences that limit or exclude.** When a verified quote contains one of these words or phrases, the condition is marked "This sentence limits or excludes": only, solely, exclusively, may not, must not, shall not, cannot, not eligible or ineligible, except, unless, excluded, prohibited, limited to or restricted to, no more than, other than. If the review read such a condition as met, it is shown as Unknown, not Met, until a named person presses "Confirm met" or "It excludes us". "Confirm met" still requires a cited evidence record. The confirmation is logged and is dropped when the review is run again.
+- **False alarms of that rule, kept on purpose.** "Not only X but also Y"; "only one application per organization"; an "unless" or "except" clause about something other than the applicant; limits on what funds may be used for. Each costs one confirmation.
+- **What the rule misses.** A restriction written without any of those words ("applicants located outside the county should apply to the regional fund"); a restriction in a different sentence from the one quoted; a plain sentence whose evidence does not actually support it. The word list is English only.
+- The held-out evaluation found one false "met" of this kind in 17 on the model now in use. The case was still blocked by another rule. The rule above was written without looking at that case, so it is not known whether it would have caught it.
+
+## Deferred, on record
+
+- **Finding 7a: a match rule extracted as a condition counts toward the eligibility state.** `eligibility()` counts every condition kind, so a notice whose only open item is "match: unknown" reads "unresolved" instead of "clear". It never opens the pursue gate wrongly (only a "not met" blocks, and an unknown never unblocks), so it errs toward asking. Changing it alters what "clear" means and the evaluation's gold labels accept both states; it is left for a decision by the owner.
+- **Finding 7b:** a sentence that appears twice inside one section cannot be verified. It is shown as unverified with the reason.
+
+## Pilot workspaces
+
+- One owner per workspace, created by an operator with a script. No sign-up, no password reset, no second member, no way to change the owner's name or weekly hours in the app.
+- A notice comes in as pasted text only, up to 60,000 characters, cut into sections at blank lines. No PDF or file upload, no fetch from a funder's site. A pasted notice cannot be amended to a new version or deleted in the app.
+- Evidence records are a title and a sentence or two that you type. The review reads that text; it cannot open a document, so it cannot tell whether what you typed is true.
+- The plan for a pasted notice starts from ten generic tasks, all assigned to the owner. The planner shows ten weeks from the current Monday: a deadline further out is listed under "outside these ten weeks", and the deadline control cannot move a date beyond that window.
+- The live review runs in the background of one request. The platform may stop background work about 30 seconds after the response; a review that takes longer would stay "running". Observed latency on the evaluation runs was 6 to 13 seconds.
+- A live review is one paid call each time it is run, including re-runs. Nothing warns before the second run of the same notice.
 
 ## Known rough edges
 

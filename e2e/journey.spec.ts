@@ -747,3 +747,127 @@ test("walkthrough: runs with no session and no API call, and the standalone file
   await expect(page.locator("#readings")).toContainText("Match you must raise$16,000");
   expect(requests.filter((u) => u !== file)).toEqual([]);
 });
+
+test("pilot: sign in with an invite code, bring a profile, evidence and a pasted notice, see exactly why live review is off, plan, export, sign out", async ({ page }) => {
+  test.skip(!!process.env.E2E_BASE_URL, "creates a pilot workspace in the local database");
+  const { execFileSync } = await import("node:child_process");
+  const create = (org: string) => { const out = execFileSync("node", ["scripts/create-pilot.mjs", org, "Dana Whitlock", "--tz", "America/Chicago"], { encoding: "utf8" });
+    return { ws: /Workspace ID:\s+(\S+)/.exec(out)![1]!, code: /Invite code:\s+(\S+)/.exec(out)![1]! }; };
+  const { ws, code } = create("Quayside Youth Press (test)");
+  const axe = async (name: string) => { const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze(); expect(r.violations.map((v) => `${name}: ${v.id} ${v.nodes[0]?.target}`)).toEqual([]); };
+
+  // Sign in: a wrong code and the right one. Neither value ever appears in the address bar.
+  await page.goto("/season");
+  await page.getByRole("link", { name: "Sign in to your workspace" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sign in to your pilot workspace");
+  await axe("login");
+  await page.getByLabel("Workspace ID").fill(ws);
+  await page.getByLabel("Invite code").fill("definitely-not-the-code");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "do not match" })).toHaveText("That workspace and invite code do not match.");
+  await page.getByLabel("Invite code").fill(code);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/organization$/);
+  expect(page.url()).not.toContain(code);
+  // The workspace is empty and says plainly why a live review cannot run on this server.
+  await expect(page.locator("[data-band]")).toHaveText("Pilot workspace. Live review is off: no Claude API key is bound to this deployment.");
+  await expect(page.getByText("Signed in as Dana Whitlock")).toBeVisible();
+  await expect(page.getByLabel("Acting as")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Reset sample" })).toHaveCount(0);
+  await expect(page.getByLabel("Legal name")).toHaveValue("Quayside Youth Press (test)");
+  await expect(page.getByText("No evidence records yet.")).toBeVisible();
+
+  // Profile and one evidence record.
+  await page.getByLabel("Entity type").fill("501(c)(3) public charity");
+  await page.getByLabel("Principal office").fill("12 Quay Street, Marrow County");
+  await page.getByRole("button", { name: "Save profile" }).click();
+  await expect(page.locator("[data-msg]")).toContainText("Profile saved");
+  const ev = page.getByRole("form", { name: "Add an evidence record" });
+  await ev.getByLabel("Title").fill("IRS determination letter, 2016");
+  await ev.getByLabel("What it shows, in a sentence or two").fill("501(c)(3) public charity. Registered office 12 Quay Street, Marrow County.");
+  await ev.getByRole("button", { name: "Add record" }).click();
+  await expect(page.locator("[data-evidence]")).toHaveCount(1);
+  await axe("pilot organization");
+
+  // Season and checklist have nothing to show yet, and lead to the paste form.
+  await page.getByRole("link", { name: "Season", exact: true }).click();
+  await expect(page.getByText("No funding notice yet.")).toBeVisible();
+  await page.getByRole("link", { name: "Paste a funding notice" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Funding notices");
+  const due = await page.evaluate(() => { const d = new Date(Date.now() + 45 * 864e5); return d.toISOString().slice(0, 10); });
+  const form = page.getByRole("form", { name: "Paste a funding notice" });
+  await form.getByRole("button", { name: "Store this notice" }).click();
+  await expect(form.getByRole("alert")).toHaveText("Give the notice a title and name the funder.");
+  await form.getByLabel("Notice title").fill("Neighborhood Program Grants");
+  await form.getByLabel("Funder", { exact: true }).fill("Harbor Arts Fund");
+  await form.getByLabel("Amount you would request (USD)").fill("40000");
+  await form.getByLabel("Application deadline, date only (optional)").fill(due);
+  await form.getByLabel(/The funder has published this date/).check();
+  await form.getByLabel("Guidance text").fill("Who may apply\nApplicants must be 501(c)(3) public charities. Only organizations with a principal office in Marrow County may apply.\n\nMatch\nA 25% match is required.\n\nWhat to submit\nApplicants must submit their most recent Form 990 and a two-page narrative describing the program, its schedule and the people it serves.\n\nDates\nApplications are due by the date announced on the Fund's site.");
+  await form.getByRole("button", { name: "Store this notice" }).click();
+  await expect(page.locator(".guidance h3")).toHaveText("Neighborhood Program Grants");
+  await expect(page.locator(".sections h4")).toHaveText(["1. Who may apply", "2. Match", "3. What to submit", "4. Dates"]);
+  await expect(page.locator("[data-feed]")).toContainText("Saved. Not reviewed. Decision: undecided.");
+  // Live review: the control is there, it is off, and the exact reason is beside it. Nothing recorded is offered in its place.
+  const review = page.locator(".review .opp");
+  await expect(review.getByText("No eligibility review yet.")).toBeVisible();
+  await expect(review.getByRole("button", { name: "Run the live eligibility review" })).toBeDisabled();
+  await expect(review.locator("[data-live]")).toHaveText("Live review is off: no Claude API key is bound to this deployment.");
+  await expect(page.getByText("Recorded example")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /recorded/i })).toHaveCount(0);
+  await expect(review).toContainText("Pursue is not available yet. Run the eligibility review before recording a decision to pursue.");
+  // The server refuses too, with the reason, and queues nothing.
+  const id = new URL(page.url()).searchParams.get("id")!;
+  const forced = await page.request.post(`/api/opportunities/${id}/versions/1/review`, { data: { idempotency_key: "e2e-pilot-forced-run" } });
+  expect([forced.status(), (await forced.json()).error]).toEqual([422, { code: "live_unavailable", message: "Live review is off: no Claude API key is bound to this deployment.", reason: "no_key" }]);
+  await axe("pilot notices");
+  if (test.info().project.name === "chromium") await page.screenshot({ path: "evidence/pilot-notices-1440x900.png", fullPage: true });
+
+  // Deadline and workback plan on the real calendar, then the export.
+  await page.getByRole("link", { name: "Season", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Harbor Arts Fund: Neighborhood Program Grants");
+  await expect(page.locator(".dl legend")).toContainText("Confirmed, date only (no time published)");
+  await expect(page.locator(".sum")).toContainText("0moved");
+  await expect(page.getByRole("button", { name: /Submit one day early/ })).toContainText("Confirmed");
+  await expect(page.locator(".cal tbody tr").nth(1).locator("th")).toContainText("Dana Whitlock");
+  await expect(page.getByRole("button", { name: "Check for updates" })).toHaveCount(0);
+  await expect(page.locator("form.match [data-match-status]")).toHaveText("Pending clarification");
+  await page.getByRole("button", { name: "1 day earlier" }).click();
+  await expect(page.locator(".sum")).toContainText("10moved");
+  await expect(page.locator(".dl legend")).toContainText("Tentative");
+  await page.getByRole("button", { name: "Back to published date" }).click();
+  await axe("pilot season");
+  if (test.info().project.name === "chromium") await page.screenshot({ path: "evidence/pilot-season-1440x900.png" });
+  await page.getByRole("button", { name: "Create export" }).click();
+  await expect(page.locator("[data-export]")).toHaveCount(1);
+  const ics = await download(page, "Download calendar (.ics)");
+  const events = parseIcs(ics.text);
+  expect(events).toHaveLength(11);
+  expect(events[0]).toMatchObject({ start: due.replace(/-/g, ""), start_params: "VALUE=DATE", status: "CONFIRMED" });
+  expect(events[0]!.summary).toBe("Funder deadline (Confirmed): Harbor Arts Fund, Neighborhood Program Grants");
+  const csv = await download(page, "Download checklist (.csv)");
+  expect(csv.text.split("\r\n")[0]).toBe("Material,Kind,Status,Owner,Due,Date status,Flags,Evidence on file");
+  // A pass can be recorded by the named person without a review; the record carries their name and no "recorded example" label.
+  await col(page, id).getByRole("radio", { name: "Pass" }).check();
+  await col(page, id).getByRole("button", { name: "Record decision" }).click();
+  await expect(col(page, id).locator("[data-last]")).toContainText("Last recorded: pass by Dana Whitlock");
+
+  // The sample is a different workspace: this one cannot see it, and a second pilot cannot see this one.
+  expect((await page.request.get("/api/opportunities/RCF-YCF-2027")).status()).toBe(404);
+  const other = create("Second Pilot Org (test)");
+  const anon = await page.context().browser()!.newContext({ baseURL: new URL(page.url()).origin });
+  const login2 = await anon.request.post("/api/login", { data: { workspace_id: other.ws, invite_code: other.code } });
+  expect(login2.status()).toBe(200);
+  expect((await anon.request.get(`/api/opportunities/${id}`)).status()).toBe(404);
+  expect(await (await anon.request.get("/api/opportunities")).json()).toMatchObject({ opportunities: [] });
+  // Rate limit: five wrong codes for one workspace, then the right code is refused too.
+  for (let i = 0; i < 5; i++) expect((await anon.request.post("/api/login", { data: { workspace_id: other.ws, invite_code: `wrong-code-attempt-${i}` } })).status()).toBe(i < 4 ? 401 : 429);
+  const blocked = await anon.request.post("/api/login", { data: { workspace_id: other.ws, invite_code: other.code } });
+  expect([blocked.status(), (await blocked.json()).error.code]).toEqual([429, "rate_limited"]);
+  await anon.close();
+
+  // Sign out.
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  expect((await page.request.get("/api/session")).status()).toBe(401);
+});

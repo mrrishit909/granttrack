@@ -8,6 +8,7 @@ import { Season } from "./Season";
 import { Checklist, NotFound, Notices, Organization, PrintChecklist, Records } from "./Pages";
 import { Pricing } from "./Pricing";
 import { Walkthrough } from "./Walkthrough";
+import { Login } from "./Pilot";
 
 /* ---------- routing ---------- */
 const listen = (f: () => void) => { addEventListener("popstate", f); return () => removeEventListener("popstate", f); };
@@ -29,7 +30,7 @@ export const useApp = () => useContext(AppCtx);
 
 const NAV = [["/", "Overview"], ["/season", "Season"], ["/notices", "Notices"], ["/checklist", "Checklist"], ["/records", "Records"], ["/organization", "Profile"]] as const;
 const TITLES: Record<string, string> = { "/": "GrantTrack: one funding window in the weeks your team has", "/season": "Sample season, Riverbend · GrantTrack", "/notices": "Notices and sources · GrantTrack",
-  "/checklist": "Materials checklist · GrantTrack", "/records": "Decision records · GrantTrack", "/organization": "Organization profile · GrantTrack", "/pricing": "Pricing (hypothesis, not on sale) · GrantTrack", "/walkthrough": "Walkthrough: what moves when the deadline does · GrantTrack" };
+  "/checklist": "Materials checklist · GrantTrack", "/records": "Decision records · GrantTrack", "/organization": "Organization profile · GrantTrack", "/pricing": "Pricing (hypothesis, not on sale) · GrantTrack", "/walkthrough": "Walkthrough: what moves when the deadline does · GrantTrack", "/login": "Sign in to a pilot workspace · GrantTrack" };
 
 function App() {
   const url = useUrl(), path = url.pathname;
@@ -69,7 +70,12 @@ function App() {
     } catch (e) { setTopMsg((e as ApiError).message); say((e as ApiError).message); setBusy(false); }
   };
 
-  const controls = session && <>
+  const pilot = session?.workspace.kind === "pilot";
+  const signOut = async () => { setBusy(true); try { await api("/api/logout", "POST"); } finally { location.assign("/"); } };
+  const controls = session && (pilot ? <>
+    <span className="small">Signed in as {session.member.display_name}</span>
+    <button className="btn" disabled={busy} onClick={() => void signOut()}>Sign out</button>
+  </> : <>
     <label><span>Acting as</span>
       <select value={session.member.id} disabled={busy} onChange={(e) => void act("actor", e.target.value)}>
         {session.members.map((m) => <option key={m.id} value={m.id}>{m.display_name} ({m.role})</option>)}
@@ -77,7 +83,7 @@ function App() {
     </label>
     <button className="btn" disabled={busy} onClick={() => void act("reset")}>Reset sample</button>
     {topMsg && <span role="alert" className="flag">{topMsg}</span>}
-  </>;
+  </>);
 
   return (
     <AppCtx.Provider value={ctx}>
@@ -88,32 +94,34 @@ function App() {
           <nav aria-label="Main">
             {NAV.map(([to, label]) => <Link key={to} to={to} aria-current={path === to ? "page" : undefined}>{label}</Link>)}
           </nav>
-          <span className="org illus">Sample data. Every name and figure is fictional.</span>
+          {!pilot && <span className="org illus">Sample data. Every name and figure is fictional.</span>}
         </div>
       </header>
-      {session && path !== "/" && path !== "/pricing" && path !== "/walkthrough" && known && !isPrint && (
+      {session && path !== "/" && path !== "/pricing" && path !== "/walkthrough" && path !== "/login" && known && !isPrint && (
         <div className="sample">
           <div className="wrap">
-            <span className="illus"><b>Sample workspace.</b> {session.analysis_mode === "recorded" ? session.recorded_label + "." : "Live review is on for this workspace."}</span>
+            <span className="illus" data-band>{pilot ? <><b>Pilot workspace.</b> {session.live.available ? `Live review is available (${session.live.model}). Each review is a paid call.` : session.live.message}</>
+              : <><b>Sample workspace.</b> {session.recorded_label}.</>}</span>
             {/* Phone: one line. The actor switch and reset sit behind a menu so the agenda starts higher. */}
-            {phone ? <details className="menu"><summary>Sample</summary><div className="who">{controls}</div></details> : <span className="who">{controls}</span>}
+            {phone ? <details className="menu"><summary>{pilot ? "Account" : "Sample"}</summary><div className="who">{controls}</div></details> : <span className="who">{controls}</span>}
           </div>
         </div>
       )}
       <main id="main">
         {path === "/" ? <Landing />
-          : path === "/season" ? <Gate><Season /></Gate>
+          : path === "/season" ? <Gate><Season url={url} /></Gate>
           : path === "/notices" ? <Gate><Notices url={url} /></Gate>
-          : path === "/checklist" ? <Gate><Checklist /></Gate>
+          : path === "/checklist" ? <Gate><Checklist url={url} /></Gate>
           : path === "/records" ? <Gate><Records /></Gate>
           : path === "/organization" ? <Gate><Organization /></Gate>
           : path === "/pricing" ? <Pricing />
           : path === "/walkthrough" ? <Walkthrough />
+          : path === "/login" ? <Login />
           : isPrint ? <Gate><PrintChecklist id={path.slice("/checklist/print/".length)} /></Gate>
           : <NotFound />}
       </main>
       {!isPrint && <footer className="site-foot"><div className="wrap">
-        <span className="illus">GrantTrack sample. Every organization, person, funder and figure shown is fictional.</span>
+        <span className="illus">{pilot ? "GrantTrack pilot workspace. What you enter here is yours and is not shown to anyone else." : "GrantTrack sample. Every organization, person, funder and figure shown is fictional."}</span>
         <span className="foot-links"><Link to="/walkthrough">Two-minute walkthrough</Link><Link to="/pricing">Pricing and pilot</Link></span>
       </div></footer>}
       <p className="sr" role="status" aria-live="polite" id="live">{live}</p>
@@ -138,6 +146,7 @@ function Gate({ children }: { children: ReactNode }) {
         {busy ? "Starting the sample" : "Start the sample"}
       </button>
       <p className="flag" role="alert">{msg}</p>
+      <p className="small quiet">Invited to a pilot? <Link to="/login">Sign in to your workspace</Link>.</p>
     </div></div>
   );
 }
