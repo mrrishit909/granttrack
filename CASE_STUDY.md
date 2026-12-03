@@ -1,6 +1,6 @@
 # GrantTrack: case study (draft)
 
-**Live URL:** https://granttrack.mrrishit909.workers.dev. **Live-run cost:** pending live run. **Repository:** https://github.com/mrrishit909/granttrack
+**Live URL:** https://granttrack.mrrishit909.workers.dev. **Live model:** claude-sonnet-5-5, about $0.019 to $0.030 per eligibility review. **Repository:** https://github.com/mrrishit909/granttrack
 
 Everything below describes a deployed showcase running on fictional data. There are no customers, no revenue and no usage figures.
 
@@ -40,9 +40,11 @@ Only what was observed on this build, on one laptop.
 | Lighthouse, mobile, lab and emulated | Performance 100, accessibility 100, LCP 0.8 s, CLS 0 (accessibility was 98 before a heading-order fix) | `evidence/lighthouse.md` |
 | Reflow | No horizontal overflow at 320 px and at 200% zoom on the two main screens | `evidence/lighthouse.md` |
 | Common queries at 42,000 local rows | Medians of 11 to 34 microseconds, all index searches | `evidence/scale.md` |
-| Model spend | $0. No live call has been made | ledger cap is $35 |
+| Held-out evaluation, 8 synthetic cases, Sonnet 5.5 | Every row met except one: 1 false "met" in 17 conditions (threshold 0); 0 critical failures; 24 of 24 conditions found; median 7.7 s, $0.023 per review | `five-builds` evaluation records |
+| Live pilot journey on the deployed site | profile, evidence, pasted notice, live review, a restricting sentence held for a person, pursue decision by name, 10-task plan, ICS (11 events) and CSV (6 materials) | 2026-12-03 |
+| Model spend, all development, evaluation and live runs | $0.86 | production ledger, cap $35 |
 
-Not measured: model accuracy, real-device behavior, screen readers, anything on deployed infrastructure, anything about real users.
+Not measured: real-device behavior, screen readers, anything about real users. The rule that holds restricting sentences for a person was added after the held-out run and has not been evaluated on unseen cases.
 
 ## What is fixture and what is real
 
