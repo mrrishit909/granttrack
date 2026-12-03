@@ -6,7 +6,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { d1, newId, readSession, sha256Hex, signSession, type Session } from "./lib";
 import { MAX_PILOT_NOTICES, RECORDED_LABEL, createPastedNotice, buildDecision, buildExport, exportCsv, exportIcs, feedView, getJob, getPursuit, listMembers, materialsView, opportunityView, planView, recordedFor, refreshSource,
-  runJob, savePursuit, seedDemo, todayFor, wipeWorkspace, type DecisionSnapshot, type ExportSnapshot, type Sql } from "./domain";
+  runJob, savePursuit, seedDemo, sweepStalled, todayFor, wipeWorkspace, type DecisionSnapshot, type ExportSnapshot, type Sql } from "./domain";
 import { MAX_MATCH_BP, MAX_SECTIONS, fmtDate, isDateOnly, nextDeadline, splitGuidance } from "./rules";
 import { pricesStale } from "./meter";
 import { EvalBody, runEval } from "./eval";
@@ -662,6 +662,7 @@ app.post("/api/opportunities/:id/versions/:v/review", async (c) => {
   const b = await body(c, z.object({ idempotency_key: Key }));
   if (!b.ok) return b.res;
   const input = JSON.stringify({ external_id: id, version: v });
+  await sweepStalled(s.db, s.ws);   // a run that died is closed first, so it cannot block a new one as "in flight"
   // The same key, or any run still in flight for this version, returns the existing job.
   const existing = await getJob(s.db, s.ws, b.data.idempotency_key)
     ?? await s.db.first<{ id: string }>("SELECT id, kind, status, mode, input, error, result, created_at, updated_at FROM jobs WHERE workspace_id = ? AND status IN ('queued','running') AND input = ?", s.ws, input);
@@ -686,7 +687,10 @@ app.post("/api/opportunities/:id/versions/:v/review", async (c) => {
   const work = runJob(s.db, c.env, s.ws, b.data.idempotency_key);
   let background = true;
   try { c.executionCtx.waitUntil(work); } catch { background = false; }   // no execution context outside the Workers runtime
-  if (!background) await work;
+  // A live review is awaited here, inside the request: background work can be stopped about 30 seconds after a response,
+  // which is shorter than the call's own timeout. The response therefore always carries a finished job (reviewable or
+  // failed with a next action). A recorded replay is instant and may finish in the background.
+  if (!background || m === "live") await work;
   return c.json({ job: await getJob(s.db, s.ws, b.data.idempotency_key), reused: false }, 202);
 });
 
