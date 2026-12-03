@@ -71,7 +71,12 @@ function world(env: Record<string, string> = { ANTHROPIC_API_KEY: "not-a-real-ke
     const r = await call("POST", "/api/login", undefined, { workspace_id: ws, invite_code: code }, { "CF-Connecting-IP": ipAddr });
     return { r, cookie: r.res.headers.get("set-cookie")?.split(";")[0] ?? "" };
   };
-  return { raw, call, pilot, login };
+  // The same request with an execution context, as the Workers runtime provides one.
+  const callWithCtx = async (method: string, path: string, cookie: string, body: unknown, ctx: object) => {
+    const res = await app.request(path, { method, body: JSON.stringify(body), headers: { Cookie: cookie, "Content-Type": "application/json" } }, full, ctx as never);
+    return { status: res.status, json: await res.json() as any };
+  };
+  return { raw, call, callWithCtx, pilot, login };
 }
 const notice = { title: "Neighborhood Program Grants", funder: "Harbor Arts Fund", award_text: "Up to $40,000", grant_requested_cents: 4_000_000, deadline_date: "2027-03-05", deadline_confirmed: true, guidance: GUIDANCE };
 beforeEach(() => { sdk.sent.length = 0; sdk.tokens = 2000; sdk.reply = null; });
@@ -337,5 +342,64 @@ describe("a condition whose sentence limits or excludes is never plainly met on 
     await w.call("POST", `/api/conditions/${geo.id}/confirm`, cookie, { verdict: "met" });
     await w.call("POST", `/api/opportunities/${id}/versions/1/review`, cookie, { idempotency_key: "confirm-live-run-2" });
     expect((await view()).conditions[1]).toMatchObject({ verdict: "unknown", needs_confirmation: true, confirmed: null });
+  });
+});
+
+describe("a review job always ends in a state the person can act on", () => {
+  it("a live review is finished inside its own request, even when the runtime offers background work", async () => {
+    const w = world(); w.pilot("pilot_a", "correct-horse-battery-1");
+    const { cookie } = await w.login("pilot_a", "correct-horse-battery-1");
+    const id = (await w.call("POST", "/api/opportunities", cookie, notice)).json.id;
+    // A slow model: the answer arrives after the handler would have returned if it only queued the work.
+    let finish = () => {};
+    sdk.reply = new Promise((ok) => { finish = () => ok(reply(answer("EV-none"))); });
+    const background: Promise<unknown>[] = [];
+    const res = w.callWithCtx("POST", `/api/opportunities/${id}/versions/1/review`, cookie, { idempotency_key: "inline-live-run-1" }, { waitUntil: (p: Promise<unknown>) => { background.push(p); }, passThroughOnException: () => {} });
+    // Wait until the model call has actually been sent (no fixed sleep: a slow machine only waits longer).
+    for (let i = 0; i < 400 && sdk.sent.length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+    expect(sdk.sent).toHaveLength(1);
+    // The model has not answered, so no response can have gone out: the request is still open, not answered with "queued".
+    expect(await Promise.race([res.then(() => "answered"), new Promise((r) => setTimeout(() => r("still open"), 50))])).toBe("still open");
+    expect(background).toHaveLength(1);               // the work is also registered with the runtime, so a dropped client does not cancel it
+    finish();
+    const r = await res;
+    expect([r.status, r.json.job.status, r.json.job.mode]).toEqual([202, "reviewable", "live"]);
+  });
+
+  it("a job left running by a stopped worker is closed as stalled, its reservation is held as unknown, and a new run is allowed", async () => {
+    const w = world(); w.pilot("pilot_a", "correct-horse-battery-1");
+    const { cookie } = await w.login("pilot_a", "correct-horse-battery-1");
+    const id = (await w.call("POST", "/api/opportunities", cookie, notice)).json.id;
+    const old = new Date(Date.now() - 4 * 60 * 1000).toISOString(), recent = new Date(Date.now() - 30 * 1000).toISOString();
+    const job = w.raw.prepare("INSERT INTO jobs (workspace_id, id, kind, status, input, mode, created_at, updated_at) VALUES ('pilot_a', ?, 'eligibility', 'running', ?, 'live', ?, ?)");
+    job.run("stuck-live-run-1", JSON.stringify({ external_id: id, version: 1 }), old, old);
+    w.raw.prepare("INSERT INTO ledger (run_id, created_at, purpose, model, prompt_version, reserved_nano, status) VALUES ('pilot_a:stuck-live-run-1', ?, 'eligibility', 'claude-sonnet-5-5', 'eligibility-v3', 64000000, 'reserved')").run(old);
+    w.raw.exec("UPDATE budget SET reserved_nano = 64000000");
+    // Reading it closes it, with words the person can act on.
+    const j = (await w.call("GET", "/api/jobs/stuck-live-run-1", cookie)).json.job;
+    expect(j).toMatchObject({ status: "failed", error: "stalled", result: null });
+    expect(j.next_action).toBe("The review stopped before it finished and was closed. Nothing was stored. If a call had been sent, its charge is held as unknown until an operator reconciles it. You can run the review again.");
+    expect(w.raw.prepare("SELECT status, reserved_nano FROM ledger").get()).toEqual({ status: "unknown", reserved_nano: 64000000 });
+    expect(w.raw.prepare("SELECT reserved_nano FROM budget").get()).toEqual({ reserved_nano: 64000000 });   // still held: not released, not double counted
+    // A run that is merely recent is left alone and still counts as in flight.
+    job.run("young-live-run-1", JSON.stringify({ external_id: id, version: 1 }), recent, recent);
+    const reuse = await w.call("POST", `/api/opportunities/${id}/versions/1/review`, cookie, { idempotency_key: "would-be-second-run" });
+    expect(reuse.json).toMatchObject({ reused: true, job: { id: "young-live-run-1", status: "running" } });
+    // Once that one is old too, the opportunity view shows no job in flight and a fresh run goes through.
+    w.raw.prepare("UPDATE jobs SET updated_at = ? WHERE id = 'young-live-run-1'").run(old);
+    expect((await w.call("GET", `/api/opportunities/${id}`, cookie)).json.jobs.map((x: any) => x.status)).toEqual(["failed", "failed"]);
+    sdk.reply = reply(answer("EV-none"));
+    const fresh = await w.call("POST", `/api/opportunities/${id}/versions/1/review`, cookie, { idempotency_key: "fresh-live-run-01" });
+    expect([fresh.json.reused, fresh.json.job.status]).toEqual([false, "reviewable"]);
+    // A settled ledger row is never rewritten by the sweep.
+    expect(w.raw.prepare("SELECT status FROM ledger WHERE run_id = 'pilot_a:fresh-live-run-01'").get()).toEqual({ status: "settled" });
+  });
+
+  it("the call's own 60 s timeout sits below the 90 s job timeout, which sits below the stalled sweep", async () => {
+    const meter = readFileSync(new URL("./meter.ts", import.meta.url), "utf8"), domain = readFileSync(new URL("./domain.ts", import.meta.url), "utf8");
+    const { STALLED_AFTER_MS } = await import("./domain");
+    expect(Number(/timeout: (\d[\d_]*)/.exec(meter)![1]!.replace(/_/g, ""))).toBe(60_000);
+    expect(Number(/LIVE_TIMEOUT_MS = (\d[\d_]*)/.exec(domain)![1]!.replace(/_/g, ""))).toBe(90_000);
+    expect(STALLED_AFTER_MS).toBeGreaterThan(90_000);
   });
 });

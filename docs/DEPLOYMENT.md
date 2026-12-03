@@ -46,6 +46,8 @@ Without `--remote` it writes to the local database. It prints the workspace ID a
 
 **What the owner does.** Profile and evidence records at `/organization`; paste one funding notice at `/notices` (title, funder, amount, optional deadline date, guidance text up to 60,000 characters); "Run the live eligibility review"; read each condition, confirm any whose sentence limits or excludes; record the decision; plan and export at `/season`.
 
+**One scripted journey.** `node scripts/live-pilot-journey.mjs <base URL> <screenshot dir>` creates a pilot workspace and drives the whole journey through the UI with invented content, stopping before the paid step and reporting what the page says about live review. Add `--go` to click the live control exactly once (one paid call, never retried), save screenshots and the exports, and sign out. The invite code stays in memory.
+
 **When live review is off** the screen and the API say exactly why: no API key bound, kill switch on, cap reached, price table older than 45 days, or ledger unreadable. Nothing recorded is offered in its place.
 
 **Delete a pilot workspace and all its data.** There is no button. For the workspace ID:

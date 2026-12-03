@@ -56,7 +56,7 @@ Stated plainly, as of this commit.
 - A notice comes in as pasted text only, up to 60,000 characters, cut into sections at blank lines. No PDF or file upload, no fetch from a funder's site. A pasted notice cannot be amended to a new version or deleted in the app.
 - Evidence records are a title and a sentence or two that you type. The review reads that text; it cannot open a document, so it cannot tell whether what you typed is true.
 - The plan for a pasted notice starts from ten generic tasks, all assigned to the owner. The planner shows ten weeks from the current Monday: a deadline further out is listed under "outside these ten weeks", and the deadline control cannot move a date beyond that window.
-- The live review runs in the background of one request. The platform may stop background work about 30 seconds after the response; a review that takes longer would stay "running". Observed latency on the evaluation runs was 6 to 13 seconds.
+- A live review is awaited inside the request that starts it, so the page waits (6 to 13 seconds on the evaluation runs) and gets a finished job back: a result, or a failure with a next action. The call times out at 60 seconds and the job at 90. If the worker is stopped mid-run anyway, the job is closed as "stalled" the next time it is read, 150 seconds after its last update, and any reservation it left is held as unknown. This path is tested with a replaced SDK, not observed on the deployed site.
 - A live review is one paid call each time it is run, including re-runs. Nothing warns before the second run of the same notice.
 
 ## Known rough edges

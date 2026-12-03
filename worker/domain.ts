@@ -168,6 +168,7 @@ export async function opportunityView(db: Sql, ws: string, id: string, sectionsV
   const evidenceTitles = new Map((await db.all<{ id: string; title: string }>("SELECT id, title FROM evidence_items WHERE workspace_id = ?", ws)).map((e) => [e.id, e.title]));
   const elig = eligibility(conditions);
   const p = await getPursuit(db, ws, id);
+  await sweepStalled(db, ws);
   const review = rv && { version: rv.opp_version, stale, run_id: rv.run_id, model: rv.model, prompt_version: rv.prompt_version, mode: rv.mode, recorded: rv.mode === "recorded", created_at: rv.created_at,
     unknowns: JSON.parse(rv.unknowns) as { topic: string; why: string }[], questions: JSON.parse(rv.questions) as string[],
     // What the review read in the guidance about the match. A proposal: only a reviewer confirms the basis.
@@ -339,6 +340,7 @@ const NEXT: Record<string, string> = {
   malformed: "The review came back in a form that failed validation. Nothing was stored. You can run it again.",
   no_recording: "No recorded example exists for this notice version.",
   no_guidance: "This notice version has no stored guidance to review.",
+  stalled: "The review stopped before it finished and was closed. Nothing was stored. If a call had been sent, its charge is held as unknown until an operator reconciles it. You can run the review again.",
   prompt_too_large: "The notice, profile and evidence together are too long for one review. Nothing was sent and nothing was spent. Shorten the pasted guidance to the eligibility, match, dates and submission sections and run it again.",
   unknown_model: "The server is set to a model with no pinned price, so the review was not sent. An operator needs to fix the model setting.",
   ledger_unavailable: "The spend ledger could not be read, so the review was not sent. Nothing was spent. Try again shortly.",
@@ -346,7 +348,26 @@ const NEXT: Record<string, string> = {
   provider_error: "The model provider did not answer. Nothing was stored. Any charge for that call is held as unknown until an operator reconciles it. You can run the review again.",
 };
 export const jobNextAction = (code: string | null) => NEXT[code ?? ""] ?? "The review did not finish. Nothing was stored. You can run it again.";
+// A job must always end somewhere the person can act on. A live job is awaited inside its own request, where the meter's
+// 60 s call timeout and the 90 s job timeout settle it. If the worker is stopped anyway (a dropped connection, a deploy),
+// the row would stay "running" for ever: any job still in flight this long after its last update is closed as "stalled",
+// and a ledger reservation it left behind is marked unknown, so the charge stays held until someone reconciles it.
+export const STALLED_AFTER_MS = 150_000;
+export async function sweepStalled(db: Sql, ws: string): Promise<number> {
+  const cutoff = new Date(Date.now() - STALLED_AFTER_MS).toISOString();
+  const stuck = await db.all<{ id: string; mode: string }>("SELECT id, mode FROM jobs WHERE workspace_id = ? AND status IN ('queued','running') AND updated_at < ?", ws, cutoff);
+  let n = 0;
+  for (const j of stuck) {
+    if (await db.run("UPDATE jobs SET status = 'failed', error = 'stalled', updated_at = ? WHERE workspace_id = ? AND id = ? AND status IN ('queued','running') AND updated_at < ?", nowIso(), ws, j.id, cutoff) !== 1) continue;
+    n++;
+    // Only a reservation that never settled is touched: a settled or released row already says what happened.
+    const l = await db.first<{ status: string }>("SELECT status FROM ledger WHERE run_id = ?", `${ws}:${j.id}`);
+    if (l && (l.status === "reserved" || l.status === "pending")) await markUnknown(db, `${ws}:${j.id}`);
+  }
+  return n;
+}
 export async function getJob(db: Sql, ws: string, id: string): Promise<Job | null> {
+  await sweepStalled(db, ws);
   const j = await db.first<Job>("SELECT id, kind, status, mode, input, error, result, created_at, updated_at FROM jobs WHERE workspace_id = ? AND id = ?", ws, id);
   return j && { ...j, next_action: j.status === "failed" ? jobNextAction(j.error) : null };
 }

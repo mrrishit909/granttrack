@@ -105,7 +105,7 @@ Same-origin JSON under `/api/*`, served by `worker/index.ts`. The UI uses nothin
 | `POST /api/conditions/:id/confirm` | owner or reviewer | `{ verdict: "met" \| "not_met" \| null }` | `200 { opportunity }` | `422 not_confirmable` (the condition's sentence was not flagged as limiting, or its quote is unverified), `422 no_support` (confirming "met" with no evidence record cited) | `condition.confirm` |
 
 - `GET /api/session` adds `live: { available, reason, message, model }`. `reason` is `demo`, `no_key`, `kill_switch`, `cap_reached`, `stale_prices` or `ledger_unavailable`. A pilot's `analysis_mode` is always `live`; the sample's is always `recorded`, whatever is bound to the deployment.
-- The review route answers `422 live_unavailable` with that `reason` for a pilot when a paid call could not be sent, and queues nothing. A job that fails later carries `next_action` (for example `prompt_too_large`).
+- The review route answers `422 live_unavailable` with that `reason` for a pilot when a paid call could not be sent, and queues nothing. A live review is awaited inside the request, so the response carries a finished job. A job that fails carries `next_action` (for example `prompt_too_large`, `timeout`). A job still `queued` or `running` 150 seconds after its last update is closed as `failed` with error `stalled` when it is next read, and a ledger reservation it left is marked `unknown`.
 - A condition now carries `restricts` (the limiting words found in its verified quote), `needs_confirmation` and `confirmed`. A restrictive sentence the review read as met has verdict `unknown` until confirmed.
 
 ## Pilot interest (public)
