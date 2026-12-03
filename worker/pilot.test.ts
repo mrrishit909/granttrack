@@ -176,7 +176,10 @@ describe("pilot journey with a live review (SDK replaced)", () => {
     expect(plan.plan.items.find((i: any) => i.title === "Submit one day early")).toMatchObject({ date: "2027-03-04", owner_id: "m_pilot_a" });
     expect(plan.lanes.map((l: any) => l.name)).toEqual(["Dana Whitlock"]);
     // 6. Export: CSV and ICS from one snapshot.
-    await w.call("POST", `/api/pursuits/${id}/materials`, cookie, { title: "Most recent Form 990", kind: "attachment", task_id: `${id}-T06` });
+    // The review's verified material goes onto the checklist under "Gather required attachments", once.
+    const copied = await w.call("POST", `/api/pursuits/${id}/materials/from-review`, cookie);
+    expect([copied.status, copied.json.added]).toEqual([201, 1]);
+    expect((await w.call("POST", `/api/pursuits/${id}/materials/from-review`, cookie)).json.added).toBe(0);
     expect((await w.call("POST", "/api/exports", cookie, { idempotency_key: "pilot-export-01", external_id: id })).status).toBe(201);
     const csv = (await w.call("GET", "/api/exports/pilot-export-01/csv", cookie)).text.split("\r\n");
     expect(csv[1]).toBe("Most recent Form 990,attachment,Missing,Dana Whitlock,2027-02-19,Confirmed,,");

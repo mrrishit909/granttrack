@@ -206,6 +206,12 @@ try {
     await review.getByRole("button", { name: "Record decision" }).click();
     await review.locator("[data-last]").waitFor();
     console.log(`decision: ${await text(".review [data-last]")}`);
+    const toList = review.getByRole("button", { name: "Add the verified materials to the checklist" });
+    if (await toList.count()) {
+      await toList.click();
+      await page.getByText(/added to the checklist|already on the checklist/).first().waitFor();
+      console.log(`checklist: ${(await page.getByText(/added to the checklist|already on the checklist/).first().innerText()).trim()}`);
+    }
     await shot("04-decided.png", true);
   });
 
