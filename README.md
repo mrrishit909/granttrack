@@ -49,7 +49,8 @@ Open http://localhost:8791, follow "Move the deadline and see what shifts", and 
 | Editing | Tasks, checklist items and match lines can be added, edited and deleted; the organization profile can be edited. All with version checks and audit. Feed items can be saved, dismissed and restored. Evidence records cannot be added or edited. |
 | Pricing | `/pricing` states a price hypothesis (not on sale) and has a pilot-interest form with consent, stored privately in D1. |
 | CI | `.github/workflows/ci.yml`: typecheck, unit tests, build, Chromium e2e. Fixtures only, no secrets. |
-| Pilot sign-in, uploads, share links | Not built. |
+| Pilot path | An operator creates an empty pilot workspace (`scripts/create-pilot.mjs`); the owner signs in at `/login`, enters a profile and evidence records, pastes one notice and runs the live review. See `docs/DEPLOYMENT.md`, "Pilot workspaces". |
+| Uploads, share links, self-serve accounts | Not built. |
 | Deployment | `scripts/deploy.sh` and `docs/DEPLOYMENT.md` are written. Nothing is deployed and the script has not been run. |
 
 To enable live mode later: create a pilot workspace and sign-in path, set `ANTHROPIC_API_KEY` and `SESSION_SECRET` with `wrangler secret put`, confirm the model IDs and prices in `worker/meter.ts`, and run one smoke call inside the 2 USD smoke budget. The public demo stays recorded either way.

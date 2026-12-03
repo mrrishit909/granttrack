@@ -20,6 +20,8 @@ Commission and plan: `~/Projects/five-builds-studio/FIVE-BUILDS.md` (section 4) 
 - Recorded output is labeled "Recorded example, not a live analysis". A missing key, timeout, refusal, truncation or malformed response ends a job as `failed`, never as a result.
 - A live job that times out after 90 s is `failed` with a next action, and its ledger row is marked `unknown` with the reservation held.
 - `pilot_interest` is write-only from the app: no route reads it. Only `/` and `/pricing` are indexable.
+- A condition whose verified sentence limits or excludes (`restrictiveWords` in `worker/rules.ts`) is never shown as met on the model's word: it is unknown until a named person confirms it, and "met" still needs a cited evidence record.
+- A pilot workspace always reviews live and gets the exact reason when it cannot; the public sample is always recorded and takes no pilot input, whatever is bound. Invite codes are stored as hashes and never logged.
 - Budget figures are never returned to a workspace session. Only `GET /api/admin/ledger` with `ADMIN_TOKEN` shows them.
 
 ## Run

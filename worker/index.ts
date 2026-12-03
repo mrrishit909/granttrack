@@ -2,12 +2,13 @@
 // Every handler below the session gate reads c.var.s and scopes its SQL by s.ws.
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { getCookie, setCookie } from "hono/cookie";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { d1, newId, readSession, sha256Hex, signSession, type Session } from "./lib";
-import { RECORDED_LABEL, buildDecision, buildExport, exportCsv, exportIcs, feedView, getJob, getPursuit, listMembers, materialsView, opportunityView, planView, recordedFor, refreshSource,
+import { MAX_PILOT_NOTICES, RECORDED_LABEL, createPastedNotice, buildDecision, buildExport, exportCsv, exportIcs, feedView, getJob, getPursuit, listMembers, materialsView, opportunityView, planView, recordedFor, refreshSource,
   runJob, savePursuit, seedDemo, todayFor, wipeWorkspace, type DecisionSnapshot, type ExportSnapshot, type Sql } from "./domain";
-import { MAX_MATCH_BP, fmtDate, isDateOnly, nextDeadline } from "./rules";
+import { MAX_MATCH_BP, MAX_SECTIONS, fmtDate, isDateOnly, nextDeadline, splitGuidance } from "./rules";
+import { pricesStale } from "./meter";
 import { EvalBody, runEval } from "./eval";
 
 type Env = { ADMIN_TOKEN?: string; DB: D1Database; ASSETS: { fetch(req: Request | URL | string): Promise<Response> }; SESSION_SECRET?: string; ANTHROPIC_API_KEY?: string; CLAUDE_MODEL?: string };
@@ -19,12 +20,15 @@ const COOKIE = "gt_session";
 const DEMO_TTL_MS = 24 * 3600 * 1000;
 const MAX_DEMO_WORKSPACES = 400;   // refuse new demos beyond this until old ones expire
 const MAX_BODY = 16 * 1024;
-const APP_ROUTES = /^\/(|pricing|walkthrough|season|notices|checklist|records|organization|checklist\/print\/[A-Za-z0-9_-]{1,64})$/;
+const MAX_NOTICE_BODY = 96 * 1024;  // only for POST /api/opportunities, which carries pasted guidance text
+const MAX_GUIDANCE_CHARS = 60_000;
+const PILOT_TTL_MS = 7 * 24 * 3600 * 1000;
+const APP_ROUTES = /^\/(|pricing|walkthrough|login|season|notices|checklist|records|organization|checklist\/print\/[A-Za-z0-9_-]{1,64})$/;
 const INDEXABLE = /^\/(|pricing|walkthrough)$/;   // marketing routes only; everything else carries X-Robots-Tag: noindex
 const CSP = "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 const HEADERS = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "X-Frame-Options": "DENY" };
 
-const fail = (c: C, status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 500 | 503, code: string, message: string, extra: object = {}) =>
+const fail = (c: C, status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 429 | 500 | 503, code: string, message: string, extra: object = {}) =>
   c.json({ error: { code, message, ...extra } }, status);
 const now = () => new Date().toISOString();
 const canEdit = (s: Who) => s.role === "owner" || s.role === "reviewer";
@@ -50,7 +54,19 @@ async function startSession(c: C, s: Session) {
 const app = new Hono<App>();
 
 app.onError((e, c) => { console.error(e instanceof Error ? e.message : "error"); return fail(c, 500, "server_error", "Something went wrong on the server. Nothing was changed."); });
-app.use("/api/*", bodyLimit({ maxSize: MAX_BODY, onError: (c) => c.json({ error: { code: "too_large", message: "The request body is larger than 16 KB." } }, 413) }));
+const limit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: { code: "too_large", message: `The request body is larger than ${maxSize / 1024} KB.` } }, 413) });
+const small = limit(MAX_BODY), notice = limit(MAX_NOTICE_BODY);
+app.use("/api/*", (c, next) => (c.req.method === "POST" && c.req.path === "/api/opportunities" ? notice : small)(c, next));
+
+// Fixed-window rate limit for public endpoints. One row per key; the window restarts when it has passed.
+async function allow(db: Sql, key: string, max: number, windowSec: number): Promise<boolean> {
+  const t = Math.floor(Date.now() / 1000);
+  await db.run(`INSERT INTO rate_limits (key, window_start, count) VALUES (?1, ?2, 1) ON CONFLICT(key) DO UPDATE SET
+    count = CASE WHEN window_start + ?3 <= ?2 THEN 1 ELSE count + 1 END, window_start = CASE WHEN window_start + ?3 <= ?2 THEN ?2 ELSE window_start END`, key, t, windowSec);
+  return ((await db.first<{ count: number }>("SELECT count FROM rate_limits WHERE key = ?", key))?.count ?? 0) <= max;
+}
+const ip = (c: C) => c.req.header("CF-Connecting-IP") ?? "local";
+const sameText = (a: string, b: string) => { let d = a.length ^ b.length; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ (b.charCodeAt(i) || 0); return d === 0; };
 app.use("/api/*", async (c, next) => {
   if (!c.env.SESSION_SECRET) return fail(c, 500, "not_configured", "SESSION_SECRET is not set on the server.");
   if (c.req.method !== "GET") {
@@ -84,6 +100,29 @@ app.post("/api/demo/start", async (c) => {
   await audit({ ...s, name: m.display_name, time_zone: m.time_zone, db }, "demo.start", ws);
   return c.json({ workspace_id: ws, member: { id: m.id, display_name: m.display_name, role: m.role }, counts, expires_at: new Date(exp).toISOString() }, 201);
 });
+
+/* ---------- pilot sign-in ---------- */
+
+// Invite codes are stored as SHA-256 hashes. Unknown workspace and wrong code get the same answer. The code is never logged or put in a URL.
+app.post("/api/login", async (c) => {
+  const b = await body(c, z.object({ workspace_id: z.string().trim().min(1).max(64), invite_code: z.string().trim().min(8).max(128) }));
+  if (!b.ok) return b.res;
+  const db = d1(c.env.DB);
+  if (!(await allow(db, `login:${ip(c)}:${b.data.workspace_id}`, 5, 900))) return fail(c, 429, "rate_limited", "Too many sign-in attempts. Wait 15 minutes and try again.");
+  const members = await db.all<{ id: string; display_name: string; role: Session["role"]; invite_hash: string; time_zone: string | null }>(
+    `SELECT m.id, m.display_name, m.role, m.invite_hash, o.time_zone FROM members m JOIN workspaces w ON w.id = m.workspace_id LEFT JOIN org_profile o ON o.workspace_id = m.workspace_id
+     WHERE m.workspace_id = ? AND w.kind = 'pilot' AND m.invite_hash IS NOT NULL`, b.data.workspace_id);
+  const given = await sha256Hex(b.data.invite_code);
+  let m: (typeof members)[number] | undefined;
+  for (const x of members) if (sameText(x.invite_hash, given)) m = x;   // every row is compared: no early exit
+  if (!m) return fail(c, 401, "bad_login", "That workspace and invite code do not match.");
+  const s: Session = { ws: b.data.workspace_id, member: m.id, role: m.role, kind: "pilot", exp: Date.now() + PILOT_TTL_MS };
+  await startSession(c, s);
+  await audit({ ...s, name: m.display_name, time_zone: m.time_zone ?? "UTC", db }, "auth.login", m.id);
+  return c.json({ workspace_id: s.ws, member: { id: m.id, display_name: m.display_name, role: m.role } });
+});
+
+app.post("/api/logout", (c) => { deleteCookie(c, COOKIE, { path: "/" }); return c.json({ ok: true }); });
 
 /* ---------- pilot interest: public write, no read route anywhere ---------- */
 
@@ -137,7 +176,7 @@ app.post("/api/admin/eval", async (c) => {
 /* ---------- session gate ---------- */
 
 app.use("/api/*", async (c, next) => {
-  if (c.req.path === "/api/demo/start" || c.req.path === "/api/pilot-interest" || c.req.path.startsWith("/api/admin/")) return next();
+  if (/^\/api\/(demo\/start|login|logout|pilot-interest|admin\/)/.test(c.req.path)) return next();
   const s = await readSession(c.env.SESSION_SECRET!, getCookie(c, COOKIE));
   if (!s) return fail(c, 401, "no_session", "No session. Start the sample to continue.");
   const db = d1(c.env.DB);
@@ -150,7 +189,28 @@ app.use("/api/*", async (c, next) => {
   await next();
 });
 
-const mode = (c: C) => (c.var.s.kind === "pilot" && c.env.ANTHROPIC_API_KEY ? "live" : "recorded");
+// A pilot workspace always reviews live; the public sample is always recorded, whatever is bound to the deployment.
+const mode = (c: C) => (c.var.s.kind === "pilot" ? "live" : "recorded");
+const LIVE_OFF: Record<string, string> = {
+  demo: "The sample replays a recorded example. It never makes a paid call.",
+  no_key: "Live review is off: no Claude API key is bound to this deployment.",
+  kill_switch: "Live review is off: the operator has switched off paid calls.",
+  cap_reached: "Live review is off: the product's spending cap has been reached.",
+  stale_prices: "Live review is off: the pinned price table is too old and must be rechecked before any paid call.",
+  ledger_unavailable: "Live review is off: the spend ledger could not be read.",
+};
+// Whether a paid review could be sent right now, and if not, the exact reason. Read before every live run and shown on screen.
+async function liveState(c: C): Promise<{ available: boolean; reason: string | null; message: string | null; model: string | null }> {
+  const off = (reason: string) => ({ available: false, reason, message: LIVE_OFF[reason]!, model: null });
+  if (c.var.s.kind !== "pilot") return off("demo");
+  if (!c.env.ANTHROPIC_API_KEY) return off("no_key");
+  if (pricesStale()) return off("stale_prices");
+  const b = await c.var.s.db.first<{ cap_nano: number; settled_nano: number; reserved_nano: number; kill: number }>("SELECT cap_nano, settled_nano, reserved_nano, kill FROM budget WHERE id = 1").catch(() => null);
+  if (!b) return off("ledger_unavailable");
+  if (b.kill) return off("kill_switch");
+  if (b.settled_nano + b.reserved_nano >= b.cap_nano) return off("cap_reached");
+  return { available: true, reason: null, message: null, model: c.env.CLAUDE_MODEL ?? "claude-haiku-5-5" };
+}
 
 app.post("/api/demo/reset", async (c) => {
   const s = c.var.s;
@@ -180,7 +240,7 @@ app.get("/api/session", async (c) => {
   const members = (await listMembers(s.db, s.ws)).map((m) => ({ id: m.id, display_name: m.display_name, title: m.title, role: m.role, plans_work: m.weekly_hours != null }));
   const w = await s.db.first<{ name: string; expires_at: string | null; today_date: string | null }>("SELECT name, expires_at, today_date FROM workspaces WHERE id = ?", s.ws);
   return c.json({ workspace: { id: s.ws, kind: s.kind, name: w?.name, expires_at: w?.expires_at, today: await todayFor(s.db, s.ws, s.time_zone), today_is_sample: w?.today_date != null, time_zone: s.time_zone },
-    member: { id: s.member, display_name: s.name, role: s.role }, members, analysis_mode: mode(c), recorded_label: RECORDED_LABEL });
+    member: { id: s.member, display_name: s.name, role: s.role }, members, analysis_mode: mode(c), live: await liveState(c), recorded_label: RECORDED_LABEL });
 });
 
 app.get("/api/opportunities", async (c) => {
@@ -223,7 +283,7 @@ app.get("/api/usage", async (c) => {
   // Ledger rows carry the workspace as a run ID prefix; recorded runs never reach the ledger.
   const calls = await s.db.first("SELECT COUNT(*) AS runs, COALESCE(SUM(settled_nano), 0) AS settled_nano, COALESCE(SUM(input_tokens), 0) AS input_tokens, COALESCE(SUM(output_tokens), 0) AS output_tokens FROM ledger WHERE run_id LIKE ? || ':%'", s.ws);
   // A workspace sees its own runs and whether live review is available to it. Product-wide budget figures are operator only.
-  return c.json({ analysis_mode: mode(c), live_available: mode(c) === "live", jobs, calls });
+  return c.json({ analysis_mode: mode(c), live_available: (await liveState(c)).available, jobs, calls });
 });
 
 /* ---------- mutations: role check, optimistic concurrency, audit ---------- */
@@ -482,6 +542,71 @@ app.patch("/api/org", async (c) => {
   return c.json({ profile: { ...next, version: cur.version + 1 } });
 });
 
+/* ---------- a pilot's own input: evidence records, one pasted notice at a time, and confirming a restrictive condition ---------- */
+
+// The public sample stays exactly as seeded: bringing your own evidence and notices is for pilot workspaces.
+const pilotOnly = (c: C) => (c.var.s.kind === "pilot" ? null : fail(c, 403, "pilot_only", "The sample cannot take your own documents. This is available in a pilot workspace."));
+const MAX_EVIDENCE = 100;
+
+app.post("/api/evidence", async (c) => {
+  const s = c.var.s;
+  if (!canEdit(s)) return denied(c);
+  const no = pilotOnly(c); if (no) return no;
+  const b = await body(c, z.object({ kind: z.enum(["legal", "program", "finance", "other"]), title: Text(200), body: z.string().trim().min(2).max(4000) }));
+  if (!b.ok) return b.res;
+  if (((await s.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM evidence_items WHERE workspace_id = ?", s.ws))?.n ?? 0) >= MAX_EVIDENCE) return fail(c, 422, "limit_reached", `A workspace holds at most ${MAX_EVIDENCE} evidence records. Delete one first.`);
+  const id = newId("EV");
+  await s.db.run("INSERT INTO evidence_items (workspace_id, id, kind, title, body) VALUES (?,?,?,?,?)", s.ws, id, b.data.kind, b.data.title, b.data.body);
+  await audit(s, "evidence.create", id, { kind: b.data.kind, title: b.data.title });
+  return c.json({ id }, 201);
+});
+app.delete("/api/evidence/:id", async (c) => {
+  const s = c.var.s, id = c.req.param("id");
+  if (!canEdit(s)) return denied(c);
+  const no = pilotOnly(c); if (no) return no;
+  const cur = await s.db.first<{ title: string; kind: string }>("SELECT title, kind FROM evidence_items WHERE workspace_id = ? AND id = ?", s.ws, id);
+  if (!cur) return fail(c, 404, "not_found", "No such evidence record in this workspace.");
+  await s.db.run("DELETE FROM evidence_items WHERE workspace_id = ? AND id = ?", s.ws, id);
+  // Reviews already made keep the ID they cited; the record's title is gone from them, and the next review will not see it.
+  await audit(s, "evidence.delete", id, { deleted: cur });
+  return c.json({ ok: true });
+});
+
+// One funding notice, pasted as text. Cut into numbered sections so quotes can be checked, stored through the importer seam, saved with a starter plan.
+app.post("/api/opportunities", async (c) => {
+  const s = c.var.s;
+  if (!canEdit(s)) return denied(c);
+  const no = pilotOnly(c); if (no) return no;
+  const b = await body(c, z.object({ title: Text(200), funder: Text(200), award_text: z.string().trim().max(200).nullable().default(null),
+    grant_requested_cents: z.number().int().min(0).max(100_000_000_000), deadline_date: DateOnly.nullable().default(null), deadline_confirmed: z.boolean().default(false),
+    guidance: z.string().min(200, "Paste the guidance text: at least a few sentences.").max(MAX_GUIDANCE_CHARS, `The guidance is longer than ${MAX_GUIDANCE_CHARS} characters. Paste the eligibility, match, dates and submission sections.`) }));
+  if (!b.ok) return b.res;
+  if (((await s.db.first<{ n: number }>("SELECT COUNT(DISTINCT external_id) AS n FROM opportunities WHERE workspace_id = ?", s.ws))?.n ?? 0) >= MAX_PILOT_NOTICES) return fail(c, 422, "limit_reached", `A pilot workspace holds at most ${MAX_PILOT_NOTICES} notices.`);
+  const sections = splitGuidance(b.data.guidance);
+  if (!sections.length || sections.length > MAX_SECTIONS) return fail(c, 422, "bad_guidance", sections.length ? `The text splits into ${sections.length} parts; the limit is ${MAX_SECTIONS}. Remove blank lines inside lists, or paste fewer sections.` : "No readable text was found in what you pasted.");
+  const { guidance: _g, ...rest } = b.data;
+  const id = await createPastedNotice(s.db, s.ws, { ...rest, sections }, s.member, await todayFor(s.db, s.ws, s.time_zone));
+  await audit(s, "opportunity.paste", id, { title: b.data.title, sections: sections.length, characters: b.data.guidance.length });
+  return c.json({ id, sections: sections.length }, 201);
+});
+
+// A person's reading of a condition whose sentence limits or excludes. Until this is recorded such a condition is never shown as met.
+app.post("/api/conditions/:id/confirm", async (c) => {
+  const s = c.var.s, id = c.req.param("id");
+  if (!canEdit(s)) return denied(c);
+  const b = await body(c, z.object({ verdict: z.enum(["met", "not_met"]).nullable() }));
+  if (!b.ok) return b.res;
+  const cur = await s.db.first<{ external_id: string; restricts: string | null; span_status: string; evidence_id: string | null; confirmed_verdict: string | null }>(
+    "SELECT external_id, restricts, span_status, evidence_id, confirmed_verdict FROM conditions WHERE workspace_id = ? AND id = ?", s.ws, id);
+  if (!cur) return fail(c, 404, "not_found", "No such condition in this workspace.");
+  // Confirmation is for sentences code flagged, and it cannot manufacture support: "met" still needs a verified quote and an evidence record.
+  if (!cur.restricts || cur.span_status !== "verified") return fail(c, 422, "not_confirmable", "Only a verified condition whose sentence limits or excludes needs a person's confirmation.");
+  if (b.data.verdict === "met" && !cur.evidence_id) return fail(c, 422, "no_support", "This condition cites no evidence record, so it cannot be confirmed as met.");
+  await s.db.run("UPDATE conditions SET confirmed_verdict = ?, confirmed_by = ?, confirmed_at = ? WHERE workspace_id = ? AND id = ?", b.data.verdict, b.data.verdict ? s.member : null, b.data.verdict ? now() : null, s.ws, id);
+  await audit(s, "condition.confirm", id, { from: cur.confirmed_verdict, to: b.data.verdict });
+  return c.json({ opportunity: await opportunityView(s.db, s.ws, cur.external_id) });
+});
+
 /* ---------- saved opportunities: save, dismiss or restore a feed item ---------- */
 
 app.post("/api/opportunities/:id/:act{save|dismiss|restore}", async (c) => {
@@ -549,6 +674,11 @@ app.post("/api/opportunities/:id/versions/:v/review", async (c) => {
     return fail(c, 404, "not_found", "No such opportunity version in this workspace.");
   const m = mode(c);
   if (!(await getPursuit(s.db, s.ws, id))) return fail(c, 422, "not_saved", "Save this opportunity before reviewing it.");
+  if (m === "live") {
+    // Nothing is queued when a paid call could not be sent: the person gets the reason instead of a job that fails.
+    const live = await liveState(c);
+    if (!live.available) return fail(c, 422, "live_unavailable", live.message!, { reason: live.reason });
+  }
   if (m === "recorded" && !recordedFor(id, v)) return fail(c, 422, "no_recording", "No recorded example exists for this version, and live review is not available in this workspace.");
   const t = now();
   await s.db.run("INSERT OR IGNORE INTO jobs (workspace_id, id, kind, status, input, mode, created_at, updated_at) VALUES (?, ?, 'eligibility', 'queued', ?, ?, ?, ?)", s.ws, b.data.idempotency_key, input, m, t, t);

@@ -127,7 +127,7 @@ export type ReviewDate = { label: string; section_no: number | null; quote: stri
   role: "application_deadline" | "other"; superseded: boolean; candidates: string[];
   verified: boolean; date: string | null; refused: string | null; status: "confirmed" | "tentative" | "superseded" | "conflicting" };
 export type ReviewMaterial = { item: string; section_no: number | null; quote: string; verified: boolean; note: string | null; evidence_id: string | null; on_file: boolean; evidence_title?: string | null };
-type CondRow = { span_note: string | null; profile_field: string | null; question: string | null; id: string; opp_version: number; kind: string; requirement: string; section_no: number; quote: string; span_start: number | null; span_end: number | null; span_status: string;
+type CondRow = { restricts: string | null; confirmed_verdict: Verdict | null; confirmed_by: string | null; confirmed_at: string | null; span_note: string | null; profile_field: string | null; question: string | null; id: string; opp_version: number; kind: string; requirement: string; section_no: number; quote: string; span_start: number | null; span_end: number | null; span_status: string;
   evidence_id: string | null; evidence_title: string | null; evidence_body: string | null; rationale: string; assessment: Verdict; verdict: Verdict };
 type ReviewRow = { opp_version: number; run_id: string; model: string; prompt_version: string; mode: "live" | "recorded"; created_at: string; unknowns: string; questions: string;
   match_percent_text: string | null; match_basis_read: string; match_section_no: number | null; match_quote: string | null; match_span_status: string; match_span_note: string | null; deadlines: string; materials: string };
@@ -154,11 +154,16 @@ export async function opportunityView(db: Sql, ws: string, id: string, sectionsV
   const rows = rv ? await db.all<CondRow>(
     `SELECT c.*, e.title AS evidence_title, e.body AS evidence_body FROM conditions c LEFT JOIN evidence_items e ON e.workspace_id = c.workspace_id AND e.id = c.evidence_id
      WHERE c.workspace_id = ? AND c.external_id = ? AND c.opp_version = ? ORDER BY c.id`, ws, id, rv.opp_version) : [];
+  const memberNames = new Map((await listMembers(db, ws)).map((m) => [m.id, m.display_name]));
   const conditions = rows.map((c) => ({ id: c.id, kind: c.kind, requirement: c.requirement, section_no: c.section_no, quote: c.quote,
     span: c.span_status === "verified" ? { start: c.span_start!, end: c.span_end! } : null, span_status: c.span_status,
     evidence: c.evidence_id ? { id: c.evidence_id, title: c.evidence_title, body: c.evidence_body } : null, rationale: c.rationale,
     span_note: c.span_note, profile_field: c.profile_field, question: c.question,
-    assessment: c.assessment, verdict: c.verdict, downgraded: c.assessment !== c.verdict }));
+    // A sentence that limits or excludes. If the review read it as met, it is shown as unknown until a named person confirms a verdict.
+    restricts: c.restricts ? JSON.parse(c.restricts) as string[] : [],
+    needs_confirmation: !!c.restricts && c.assessment === "met" && c.verdict === "unknown" && c.span_status === "verified" && !c.confirmed_verdict,
+    confirmed: c.confirmed_verdict ? { verdict: c.confirmed_verdict, by: memberNames.get(c.confirmed_by ?? "") ?? c.confirmed_by, at: c.confirmed_at } : null,
+    assessment: c.assessment, verdict: c.confirmed_verdict ?? c.verdict, downgraded: c.assessment !== (c.confirmed_verdict ?? c.verdict) }));
   const stale = !!rv && rv.opp_version !== current.version;
   const evidenceTitles = new Map((await db.all<{ id: string; title: string }>("SELECT id, title FROM evidence_items WHERE workspace_id = ?", ws)).map((e) => [e.id, e.title]));
   const elig = eligibility(conditions);
@@ -181,7 +186,8 @@ export async function opportunityView(db: Sql, ws: string, id: string, sectionsV
   }
   const match = p ? await pursuitMatch(db, ws, p) : null;
   // "No match" recorded on the pursuit (from the notice's metadata) is not settled once a review has looked and found no sentence that says so.
-  const noneUnsupported = !!match && !!p && p.match_basis === "none" && !!review && review.match_read.basis !== "none";
+  // A pasted notice starts with nothing known about its match, so "no match" is unsupported there until a review finds the sentence.
+  const noneUnsupported = !!match && !!p && p.match_basis === "none" && (review ? review.match_read.basis !== "none" : current.source === "manual");
   const matchOut = match && { ...match, none_unsupported: noneUnsupported, status: noneUnsupported ? "pending_clarification" as const : match.status };
   return {
     id, current, sections_version: shown.version, sections,
@@ -333,6 +339,11 @@ const NEXT: Record<string, string> = {
   malformed: "The review came back in a form that failed validation. Nothing was stored. You can run it again.",
   no_recording: "No recorded example exists for this notice version.",
   no_guidance: "This notice version has no stored guidance to review.",
+  prompt_too_large: "The notice, profile and evidence together are too long for one review. Nothing was sent and nothing was spent. Shorten the pasted guidance to the eligibility, match, dates and submission sections and run it again.",
+  unknown_model: "The server is set to a model with no pinned price, so the review was not sent. An operator needs to fix the model setting.",
+  ledger_unavailable: "The spend ledger could not be read, so the review was not sent. Nothing was spent. Try again shortly.",
+  duplicate_run: "This run was already sent once. Start a new review instead of repeating it.",
+  provider_error: "The model provider did not answer. Nothing was stored. Any charge for that call is held as unknown until an operator reconciles it. You can run the review again.",
 };
 export const jobNextAction = (code: string | null) => NEXT[code ?? ""] ?? "The review did not finish. Nothing was stored. You can run it again.";
 export async function getJob(db: Sql, ws: string, id: string): Promise<Job | null> {
@@ -402,4 +413,25 @@ export async function savePursuit(db: Sql, ws: string, id: string, owner: string
     ws, id, owner, o.award_ceiling_cents ?? 0, bp, bp === 0 || o.match_basis === "none" ? "none" : "unconfirmed", date, o.deadline_date && o.deadline_status === "confirmed" ? 1 : 0, date, o.version);
   await db.run("DELETE FROM dismissals WHERE workspace_id = ? AND external_id = ?", ws, id);
   return true;
+}
+
+/* ---------- a pilot's own notice, pasted as text ---------- */
+
+// A starting workback for a pasted notice, as offsets from its deadline. Generic on purpose: the owner edits, adds and deletes.
+const STARTER_TASKS: [number, number, string][] = [[35, 1, "Read the full guidance"], [30, 2, "Record the pursue or pass decision"], [28, 2, "Request letters and outside documents"],
+  [21, 3, "Draft the budget"], [18, 4, "Draft the narrative"], [14, 2, "Gather required attachments"], [7, 3, "Internal review and revisions"], [2, 1, "Sign-off"], [1, 1, "Submit one day early"], [-3, 1, "File the confirmation and the submitted copy"]];
+export const MAX_PILOT_NOTICES = 25;
+
+export type PastedNotice = { title: string; funder: string; award_text: string | null; grant_requested_cents: number; deadline_date: string | null; deadline_confirmed: boolean; sections: { section_no: number; heading: string; text: string }[] };
+// Goes through the importer seam like every other notice (source "manual", version 1), then is saved as a pursuit with a starter plan.
+export async function createPastedNotice(db: Sql, ws: string, n: PastedNotice, member: string, today: string): Promise<string> {
+  const id = `N-${crypto.randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase()}`, funderId = `F-${id.slice(2)}`;
+  await db.run("INSERT INTO funders (workspace_id, id, name) VALUES (?,?,?)", ws, funderId, n.funder);
+  await importOpportunityVersion(db, ws, { external_id: id, version: 1, funder_id: funderId, source: "manual", source_url: null, fetched_at: nowIso(), posted_date: null, title: n.title,
+    amendment_label: null, amendment_summary: null, award_ceiling_cents: n.grant_requested_cents, award_text: n.award_text, eligible_entities: null, geography: null,
+    deadline_date: n.deadline_date, deadline_status: n.deadline_date && n.deadline_confirmed ? "confirmed" : "tentative", deadline_note: n.deadline_date ? "Entered by hand, date only" : "No deadline entered",
+    deadline_time: null, deadline_tz: null, match_percent_bp: null, match_basis: null } as unknown as SourceRecord, n.sections.map((s) => ({ ...s, external_id: id, version: 1 })));
+  await savePursuit(db, ws, id, member, today);
+  await load(db, ws, "tasks", ["id", "external_id", "title", "offset_days", "hours", "owner_id"], STARTER_TASKS.map(([offset_days, hours, title], i) => ({ id: `${id}-T${String(i + 1).padStart(2, "0")}`, external_id: id, title, offset_days, hours, owner_id: member })));
+  return id;
 }

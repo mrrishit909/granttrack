@@ -53,7 +53,8 @@ export const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : Array.fro
 
 export type Member = { id: string; display_name: string; title: string; role: "owner" | "reviewer" | "reader"; plans_work: boolean };
 export type SessionInfo = { workspace: { id: string; kind: string; name: string; expires_at: string | null; today: string; today_is_sample: boolean; time_zone: string };
-  member: { id: string; display_name: string; role: Member["role"] }; members: Member[]; analysis_mode: "recorded" | "live"; recorded_label: string };
+  member: { id: string; display_name: string; role: Member["role"] }; members: Member[]; analysis_mode: "recorded" | "live"; recorded_label: string;
+  live: { available: boolean; reason: string | null; message: string | null; model: string | null } };
 export type Source = { source: string; last_ok_at: string | null; last_attempt_at: string | null; last_error: string | null; state: "fresh" | "stale" | "failed" | "never"; age_days: number | null };
 export type FeedItem = { external_id: string; version: number; version_count: number; title: string; funder_name: string; award_text: string | null; amendment_label: string | null; posted_date: string | null;
   deadline_date: string | null; deadline_status: "confirmed" | "tentative"; deadline_note: string | null; eligible_entities: string | null; geography: string | null; decision: string | null; reviewed_version: number | null; saved: boolean; dismissed: boolean };

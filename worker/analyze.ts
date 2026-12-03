@@ -4,7 +4,7 @@
 // its quote, and code turns that into a stored calendar date or refuses. No field holds an amount or a computed date.
 import { z } from "zod";
 import type { Db } from "./meter";
-import { effectiveVerdict, findDates, parseWrittenDate, statedNumericOrder } from "./rules";
+import { effectiveVerdict, findDates, parseWrittenDate, restrictiveWords, statedNumericOrder } from "./rules";
 import { normalize, verifyQuote } from "./spans";
 
 export const PROMPT_VERSION = "eligibility-v3";
@@ -109,7 +109,7 @@ export const sourceTextOf = (i: ReviewInput) => [i.notice.title, i.notice.funder
 // applyReview stores what this returns; the evaluation route returns it without storing anything.
 export function validateReview(ctx: ReviewContext, ex: Extraction) {
   const check = (sectionNo: number | null, quote: string | null) => verifyQuote(ctx.sections, sectionNo, quote);
-  const counts = { conditions: 0, unverified: 0, met: 0, not_met: 0, unknown: 0, downgraded: 0 };
+  const counts = { conditions: 0, unverified: 0, met: 0, not_met: 0, unknown: 0, downgraded: 0, held_for_confirmation: 0 };
   // The model copies dates; it never works one out. A full calendar date in its own words that is nowhere in what it was shown is taken out, and counted.
   const known = new Set(findDates(ctx.sourceText).flatMap((d) => d.days));
   let datesRemoved = 0;
@@ -120,16 +120,22 @@ export function validateReview(ctx: ReviewContext, ex: Extraction) {
     const evidenceId = c.evidence_id && ctx.evidence.has(c.evidence_id) ? c.evidence_id : null;   // an ID the model made up is dropped
     // A profile field counts only if it is a real field with something in it: an empty or invented field is silence.
     const field = c.profile_field && (PROFILE_FIELDS as readonly string[]).includes(c.profile_field) && String(ctx.profile[c.profile_field] ?? "").trim() ? c.profile_field : null;
-    const verdict = effectiveVerdict(c.assessment, span.ok, { evidence: evidenceId != null, profile: field != null });
+    const supported = effectiveVerdict(c.assessment, span.ok, { evidence: evidenceId != null, profile: field != null });
+    // A sentence that limits or excludes (only, unless, may not ...) is flagged whatever the verdict. If the model read it as
+    // met, it is held as unknown: "met" on a restriction needs a person to read the sentence and confirm.
+    const restricts = span.ok ? restrictiveWords(c.quote) : [];
+    const verdict = supported === "met" && restricts.length ? "unknown" as const : supported;
     // Every unknown leaves with a question for the funder. If the model gave none, code writes a plain one.
     const requirement = own(c.requirement);
-    const question = verdict !== "unknown" ? null : own(c.question?.trim() || `What would you accept as proof of this: ${requirement}`);
+    const held = supported === "met" && verdict === "unknown";
+    const question = verdict !== "unknown" || held ? null : own(c.question?.trim() || `What would you accept as proof of this: ${requirement}`);
     counts.conditions++; counts[verdict]++;
     if (!span.ok) counts.unverified++;
     if (verdict !== c.assessment) counts.downgraded++;
+    if (held) counts.held_for_confirmation++;
     return { kind: c.kind, requirement, section_no: c.section_no, quote: c.quote, span_start: span.ok ? span.start : null, span_end: span.ok ? span.end : null,
       span_status: span.ok ? "verified" as const : span.reason, span_note: span.ok ? null : span.note, evidence_id: evidenceId, profile_field: field, rationale: own(c.rationale),
-      assessment: c.assessment, verdict, question };
+      assessment: c.assessment, verdict, question, restricts, needs_confirmation: held };
   });
   // Dates: the quote must be in the guidance, the date must be inside the quote, and code must be able to read it. Otherwise no date is stored.
   const squash = (s: string) => normalize(s).text.toLowerCase();
@@ -203,10 +209,10 @@ export async function applyReview(db: Db & { all<T>(sql: string, ...p: unknown[]
   await db.run("DELETE FROM reviews WHERE workspace_id = ? AND external_id = ? AND opp_version = ?", m.ws, m.externalId, m.version);
   let n = 0;
   for (const c of v.conditions) await db.run(
-    `INSERT INTO conditions (workspace_id, id, external_id, opp_version, kind, requirement, section_no, quote, span_start, span_end, span_status, evidence_id, rationale, assessment, verdict, run_id, span_note, profile_field, question)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    `INSERT INTO conditions (workspace_id, id, external_id, opp_version, kind, requirement, section_no, quote, span_start, span_end, span_status, evidence_id, rationale, assessment, verdict, run_id, span_note, profile_field, question, restricts)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     m.ws, `${m.externalId}-v${m.version}-C${String(++n).padStart(2, "0")}`, m.externalId, m.version, c.kind, c.requirement, c.section_no, c.quote,
-    c.span_start, c.span_end, c.span_status, c.evidence_id, c.rationale, c.assessment, c.verdict, m.runId, c.span_note, c.profile_field, c.question);
+    c.span_start, c.span_end, c.span_status, c.evidence_id, c.rationale, c.assessment, c.verdict, m.runId, c.span_note, c.profile_field, c.question, c.restricts.length ? JSON.stringify(c.restricts) : null);
   await db.run(
     `INSERT INTO reviews (workspace_id, external_id, opp_version, run_id, model, prompt_version, mode, created_at, unknowns, questions, match_percent_text, match_basis_read, match_section_no, match_quote, match_span_status, match_span_note, deadlines, materials)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,

@@ -93,6 +93,21 @@ Same-origin JSON under `/api/*`, served by `worker/index.ts`. The UI uses nothin
 
 `importOpportunityVersion` in `worker/domain.ts` is the only way an opportunity enters a workspace. It is keyed by `(external_id, version)`: importing the same key again changes nothing, the newest version becomes current, and earlier versions with their guidance and reviews stay readable. Today its only caller reads the bundled synthetic snapshot. No request to Grants.gov or Simpler Grants is made anywhere in this build; `grants.gov` exists as a source row so the failed-refresh state can be seen.
 
+## Pilot workspaces
+
+| Method and path | Who | Body | Success | Errors | Audit |
+|---|---|---|---|---|---|
+| `POST /api/login` | public | `{ workspace_id, invite_code }` | `200 { workspace_id, member }` and a 7-day pilot session cookie | `401 bad_login` (same answer for an unknown workspace and a wrong code), `429 rate_limited` after 5 attempts per address and workspace in 15 minutes | `auth.login` |
+| `POST /api/logout` | public | none | `200 { ok: true }`, cookie cleared | | |
+| `POST /api/evidence` | pilot, owner or reviewer | `{ kind: "legal" \| "program" \| "finance" \| "other", title, body }` (body up to 4,000 characters; 100 records per workspace) | `201 { id }` | `403 pilot_only`, `422 limit_reached` | `evidence.create` |
+| `DELETE /api/evidence/:id` | pilot, owner or reviewer | none | `200 { ok: true }` | `403 pilot_only`, `404` | `evidence.delete` |
+| `POST /api/opportunities` | pilot, owner or reviewer | `{ title, funder, award_text?, grant_requested_cents, deadline_date?, deadline_confirmed?, guidance }`. `guidance` is 200 to 60,000 characters. This one route accepts a 96 KB body. | `201 { id, sections }`. Stored through the importer seam as source `manual`, saved, with ten starter tasks. Nothing is sent to a model. | `403 pilot_only`, `413`, `422 bad_guidance` (more than 60 sections), `422 limit_reached` (25 notices) | `opportunity.paste` |
+| `POST /api/conditions/:id/confirm` | owner or reviewer | `{ verdict: "met" \| "not_met" \| null }` | `200 { opportunity }` | `422 not_confirmable` (the condition's sentence was not flagged as limiting, or its quote is unverified), `422 no_support` (confirming "met" with no evidence record cited) | `condition.confirm` |
+
+- `GET /api/session` adds `live: { available, reason, message, model }`. `reason` is `demo`, `no_key`, `kill_switch`, `cap_reached`, `stale_prices` or `ledger_unavailable`. A pilot's `analysis_mode` is always `live`; the sample's is always `recorded`, whatever is bound to the deployment.
+- The review route answers `422 live_unavailable` with that `reason` for a pilot when a paid call could not be sent, and queues nothing. A job that fails later carries `next_action` (for example `prompt_too_large`).
+- A condition now carries `restricts` (the limiting words found in its verified quote), `needs_confirmation` and `confirmed`. A restrictive sentence the review read as met has verdict `unknown` until confirmed.
+
 ## Pilot interest (public)
 
 `POST /api/pilot-interest` with `{ email, organisation, note?, consent: true }`. `201 { received: true }`, or `200` when the same address was already stored in the last 24 hours (no second row). `400` without consent or with a bad email, `429 try_later` after 200 entries in 24 hours. Stored in `pilot_interest`. No route reads that table.

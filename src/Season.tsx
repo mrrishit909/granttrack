@@ -2,18 +2,20 @@
 import { useEffect, useRef, useState } from "react";
 import fixture from "../fixtures/synthetic-case.json";
 import { ApiError, Word, addDays, api, dayDiff, fmtDate, fmtStamp, isDateOnly, newKey, pct, usd, useApi, useMedia, type ExportRow, type Feed, type Job, type OpportunityView, type PlanView } from "./api";
-import { ConfirmDelete, Failure, Link, useApp } from "./main";
+import { ConfirmDelete, Failure, Link, navigate, useApp } from "./main";
+import { NoNotice, usePrimary } from "./Pilot";
 import { Agenda, CalendarGrid, Outside, movedWords, type Live } from "./Planner";
 
-const A = fixture.ids.riverbend, B = fixture.ids.three_counties;
+const B = fixture.ids.three_counties;
 type Opp = OpportunityView & { analysis_mode: "recorded" | "live" };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export function Season() {
+export function Season({ url }: { url: URL }) {
   const { session, say, canEdit, readOnlyWhy } = useApp();
-  const plan = useApi<PlanView>(`/api/pursuits/${A}/plan`);
-  const a = useApi<Opp>(`/api/opportunities/${A}`), b = useApi<Opp>(`/api/opportunities/${B}`);
-  const feed = useApi<Feed>("/api/opportunities");
+  // The sample works on Riverbend beside Three Counties. A pilot works on one of its own notices.
+  const { pilot, feed, saved, id: primary, ready } = usePrimary(url.searchParams.get("id"));
+  const plan = useApi<PlanView>(primary ? `/api/pursuits/${primary}/plan` : null);
+  const a = useApi<Opp>(primary ? `/api/opportunities/${primary}` : null), b = useApi<Opp>(pilot ? null : `/api/opportunities/${B}`);
   const phone = useMedia("(max-width:767px)");
   const [picked, setView] = useState<"calendar" | "agenda" | null>(null);
   const view = picked ?? (phone ? "agenda" : "calendar");
@@ -29,6 +31,8 @@ export function Season() {
   const [dlgMsg, setDlgMsg] = useState("");
   const busy = useRef(false);
 
+  if (feed.error && !feed.data && pilot) return <Failure error={feed.error} retry={feed.reload} />;
+  if (ready && !primary) return <NoNotice what="Season" />;
   if (plan.error && !plan.data) return <Failure error={plan.error} retry={plan.reload} />;
   const p = plan.data;
   if (!p) return <div className="wrap"><p className="state loading" aria-busy="true">Loading the season</p></div>;
@@ -45,7 +49,7 @@ export function Season() {
     finally { busy.current = false; }
   };
   const move = (date: string, confirmed?: boolean) => guarded(async () => {
-    const r = await api<{ plan: PlanView }>(`/api/pursuits/${A}/deadline`, "PUT", { version: p.pursuit_version, date, confirmed });
+    const r = await api<{ plan: PlanView }>(`/api/pursuits/${primary}/deadline`, "PUT", { version: p.pursuit_version, date, confirmed });
     setDir(Math.sign(dayDiff(date, pl.deadline)));
     setTimeout(() => setDir(0), 400);
     plan.set(r.plan);
@@ -75,7 +79,7 @@ export function Season() {
     } catch (e) { setDlgMsg((e as ApiError).message); throw e; }
   });
   const addTask = (body: object, done: () => void) => guarded(async () => {
-    const r = await api<{ plan: PlanView }>(`/api/pursuits/${A}/tasks`, "POST", body);
+    const r = await api<{ plan: PlanView }>(`/api/pursuits/${primary}/tasks`, "POST", body);
     plan.set(r.plan); done();
     const m = `Task added. ${r.plan.plan.counts.total} tasks in the plan.`;
     setNote(m); setQuiet(false); say(m);
@@ -103,9 +107,10 @@ export function Season() {
     <div className="wrap">
       <div className="band">
         <div className="what">
-          <p className="illus long">{session!.workspace.name}, Harlow County</p>
-          <h1 tabIndex={-1}>Riverbend: {p.title.replace(/, 2027 cycle$/, "")}</h1>
-          <p className="small quiet">{usd(p.grant_requested_cents)} requested. Notice v{p.opp_version}{p.amendment_label ? <>, {p.amendment_label}<span className="long">, posted {fmtDate(p.posted_date!, true)}</span></> : ""}. {session!.workspace.today_is_sample ? "Sample today" : "Today"}: {fmtDate(pl.today, true)}. <button type="button" className="linkbtn" onClick={() => void check()}>Check for updates</button></p>
+          <p className="illus long">{session!.workspace.name}{pilot ? "" : ", Harlow County"}</p>
+          <h1 tabIndex={-1}>{pilot ? p.funder : "Riverbend"}: {p.title.replace(/, 2027 cycle$/, "")}</h1>
+          {pilot && saved.length > 1 && <label className="pick small">Notice <select value={primary!} onChange={(e) => navigate(`/season?id=${e.target.value}`)}>{saved.map((o) => <option key={o.external_id} value={o.external_id}>{o.title}</option>)}</select></label>}
+          <p className="small quiet">{usd(p.grant_requested_cents)} requested. Notice v{p.opp_version}{p.amendment_label ? <>, {p.amendment_label}<span className="long">, posted {fmtDate(p.posted_date!, true)}</span></> : ""}. {session!.workspace.today_is_sample ? "Sample today" : "Today"}: {fmtDate(pl.today, true)}.{!pilot && <> <button type="button" className="linkbtn" onClick={() => void check()}>Check for updates</button></>}</p>
           {/* One line for source state and import results. It can be dismissed; the next check brings it back. */}
           {!quiet && (note || src) && (
             <p className="small statusline" data-status>
@@ -156,7 +161,7 @@ export function Season() {
       {pl.deadline !== pl.baseline && <p className="small quiet cmp">Compared with the plan first built for {fmtDate(pl.baseline, true)}.{view === "calendar" ? " Old positions show for one lane at a time, or for the task you point at or focus." : ""}</p>}
       {view === "calendar" ? (
         <div>
-          <div className="cal-wrap" role="region" aria-label="Ten-week calendar" tabIndex={0}><CalendarGrid plan={pl} lanes={p.lanes} weekNotes={p.week_notes} funder="Riverbend" live={live} /></div>
+          <div className="cal-wrap" role="region" aria-label="Ten-week calendar" tabIndex={0}><CalendarGrid plan={pl} lanes={p.lanes} weekNotes={p.week_notes} funder={pilot ? p.funder : "Riverbend"} live={live} /></div>
           <Outside plan={pl} live={live} />
         </div>
       ) : <div className="agenda"><Agenda plan={pl} lanes={p.lanes} live={live} /></div>}
@@ -170,10 +175,10 @@ export function Season() {
 
       <div className="desk">
         <div className="elig">
-          <h2>Eligibility, two opportunities</h2>
-          <p className="illus">Guidance is fictional. Eligibility, strategic fit and staff readiness are kept apart: fit is never applied over a rule that is not met.</p>
-          {[a, b].map((o, n) => (
-            <div className="opp" key={n} data-opp={n ? B : A}>
+          <h2>{pilot ? "Eligibility" : "Eligibility, two opportunities"}</h2>
+          <p className="illus">{pilot ? "" : "Guidance is fictional. "}Eligibility, strategic fit and staff readiness are kept apart: fit is never applied over a rule that is not met.</p>
+          {(pilot ? [a] : [a, b]).map((o, n) => (
+            <div className="opp" key={n} data-opp={n ? B : primary!}>
               {o.data ? <OppColumn v={o.data} set={o.set} reload={o.reload} after={() => void plan.reload()} />
                 : o.error ? <div role="alert"><p>{o.error.message}</p><button type="button" className="btn" onClick={() => void o.reload()}>Try again</button></div>
                 : <p className="loading" aria-busy="true">Loading the notice</p>}
@@ -183,11 +188,11 @@ export function Season() {
           {a.data?.match && a.data.pursuit && <MatchPanel key={`${a.data.review?.version}-${a.data.pursuit.match_basis}`} v={a.data} set={a.set} after={() => void plan.reload()} />}
           <div className="export">
             <h2>Export</h2>
-            <Exports externalId={A} />
+            <Exports externalId={primary!} />
           </div>
         </div>
       </div>
-      <p className="foot illus">Capacity hours, tasks and both funders are sample data.</p>
+      {!pilot && <p className="foot illus">Capacity hours, tasks and both funders are sample data.</p>}
     </div>
   );
 }
@@ -298,8 +303,9 @@ const KIND: Record<string, string> = { entity_type: "Entity type", geography: "G
 const VERDICT = { met: ["Met", "v-met"], not_met: ["Not met", "v-not"], unknown: ["Unknown", "v-unknown"] } as const;
 
 export function OppColumn({ v, set, reload, after }: { v: Opp; set: (d: Opp) => void; reload: () => Promise<void>; after: () => void }) {
-  const { session, say, canEdit, readOnlyWhy } = useApp();
+  const { session, say, canEdit, readOnlyWhy, reload: reloadSession } = useApp();
   const cur = v.current, rv = v.review, id = v.id;
+  const liveMode = v.analysis_mode === "live", live = session!.live, canRun = liveMode ? live.available : v.recorded_available;
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [bad, setBad] = useState("");
@@ -307,14 +313,20 @@ export function OppColumn({ v, set, reload, after }: { v: Opp; set: (d: Opp) => 
   const [fit, setFit] = useState(String(v.fit?.score ?? ""));
   const conflict = v.eligibility.state === "conflict";
   const tell = (m: string) => { setMsg(m); setBad(""); say(m); };
-  const failed = (e: unknown) => { const m = (e as ApiError).message; setBad(m); setMsg(""); say(m); if ((e as ApiError).status === 409) void reload(); };
+  // A refused or failed live run may mean the live state changed (cap reached, switched off): read it again so the reason on screen is current.
+  const failed = (e: unknown) => { const m = (e as ApiError).message; setBad(m); setMsg(""); say(m); if ((e as ApiError).status === 409) void reload(); if (liveMode) void reloadSession(); };
+  const confirm = async (conditionId: string, verdict: "met" | "not_met" | null) => {
+    try { const r = await api<{ opportunity: Opp }>(`/api/conditions/${conditionId}/confirm`, "POST", { verdict }); set({ ...r.opportunity, analysis_mode: v.analysis_mode });
+      tell(verdict ? `Confirmed as ${verdict === "met" ? "met" : "not met"} by ${session!.member.display_name}. Logged.` : "Confirmation removed. Logged."); after(); }
+    catch (e) { failed(e); }
+  };
 
   const finish = async (job: Job) => {
     while (job.status === "queued" || job.status === "running") { await sleep(400); job = (await api<{ job: Job }>(`/api/jobs/${job.id}`)).job; }
     if (job.status !== "reviewable") throw new ApiError(0, job.error ?? "failed", job.next_action ?? `The review was ${job.status}. Nothing was stored. You can run it again.`);
     const r = JSON.parse(job.result!) as { conditions: number; not_met: number; unknown: number; unverified: number };
     await reload();
-    tell(`${job.mode === "recorded" ? "Recorded review" : "Review"} finished: ${r.conditions} conditions, ${r.not_met} not met, ${r.unknown} unknown, ${r.unverified} with a passage that could not be verified.`);
+    tell(`${job.mode === "recorded" ? "Recorded review" : "Live review"} finished: ${r.conditions} conditions, ${r.not_met} not met, ${r.unknown} unknown, ${r.unverified} with a passage that could not be verified.`);
   };
   const run = async () => {
     if (busy) return;
@@ -349,26 +361,28 @@ export function OppColumn({ v, set, reload, after }: { v: Opp; set: (d: Opp) => 
       after();
     } catch (e) { failed(e); }
   };
-  const runLabel = v.analysis_mode === "live" ? "Run the eligibility review" : "Run the recorded eligibility review";
+  const runLabel = liveMode ? "Run the live eligibility review" : "Run the recorded eligibility review";
   const options = conflict ? ["undecided", "pass"] : ["undecided", "pursue", "pass"];
   const last = v.decisions[0];
 
   return <>
     <p className="illus">{cur.funder_name}</p>
     <h3>{cur.title}</h3>
-    <p className="small">{cur.award_text}. Deadline <span className={`dl-now ${cur.deadline_status}`}>{cur.deadline_date ? fmtDate(cur.deadline_date, true) : "not stated"}</span> <span className="status">{Word[cur.deadline_status]}</span>. <span className="quiet">{cur.deadline_note}</span></p>
+    <p className="small">{cur.award_text ? `${cur.award_text}. ` : ""}Deadline <span className={`dl-now ${cur.deadline_status}`}>{cur.deadline_date ? fmtDate(cur.deadline_date, true) : "not stated"}</span> <span className="status">{Word[cur.deadline_status]}</span>. <span className="quiet">{cur.deadline_note}</span></p>
     <p className="small quiet">Notice v{cur.version}{cur.amendment_label ? ` (${cur.amendment_label})` : ""}. <Link to={`/notices?id=${id}`}>Read the guidance</Link></p>
 
     {!rv ? (
       <div className="empty">
         <p><strong>No eligibility review yet.</strong> The review reads the full guidance against your organization profile and evidence records.</p>
-        {v.recorded_available || v.analysis_mode === "live"
-          ? <button type="button" className="btn" disabled={busy || !canEdit} onClick={() => void run()}>{busy ? "Review running" : runLabel}</button>
+        {liveMode ? <>
+            <button type="button" className="btn" disabled={busy || !canEdit || !canRun} onClick={() => void run()}>{busy ? "Review running" : runLabel}</button>
+            <p className="small why" data-live>{canRun ? `This sends the guidance, your profile and your evidence records to ${live.model} once. It is a paid call, metered against the product's spending cap.` : live.message}</p>
+          </> : canRun ? <button type="button" className="btn" disabled={busy || !canEdit} onClick={() => void run()}>{busy ? "Review running" : runLabel}</button>
           : <p className="small why">No recorded example exists for this version, and live review is not available in the sample.</p>}
         {!canEdit && <p className="small why">{readOnlyWhy}</p>}
       </div>
     ) : <>
-      {rv.recorded && <p className="recorded">{session!.recorded_label}</p>}
+      {rv.recorded ? <p className="recorded">{session!.recorded_label}</p> : <p className="recorded" data-live-label>Live review · {rv.model} · prompt {rv.prompt_version}</p>}
       <p className="small quiet" data-caveat>"Verified" means the quoted sentence is in the guidance, word for word. It does not mean the sentence supports the verdict beside it: read each one.</p>
       {rv.deadline_check && !rv.stale && rv.deadline_check.state !== "none" && !rv.deadline_check.agrees && (
         <p className="flag" data-deadline-check>{rv.deadline_check.state === "one" ? `The guidance gives the application deadline as ${fmtDate(rv.deadline_check.date!, true)}; the notice lists ${cur.deadline_date ? fmtDate(cur.deadline_date, true) : "none"}. Confirm which is right.`
@@ -377,7 +391,8 @@ export function OppColumn({ v, set, reload, after }: { v: Opp; set: (d: Opp) => 
       {rv.stale && (
         <div className="stale" data-stale>
           <p><strong>Stale.</strong> Reviewed against notice v{rv.version}. The notice is now v{cur.version}{cur.amendment_label ? ` (${cur.amendment_label})` : ""}. Pursue cannot be recorded until v{cur.version} is reviewed.</p>
-          {(v.recorded_available || v.analysis_mode === "live") && <button type="button" className="btn" disabled={busy || !canEdit} onClick={() => void run()}>{busy ? "Review running" : `Review notice v${cur.version}`}</button>}
+          {(liveMode || canRun) && <button type="button" className="btn" disabled={busy || !canEdit || !canRun} onClick={() => void run()}>{busy ? "Review running" : `Review notice v${cur.version}`}</button>}
+          {liveMode && !canRun && <p className="small why">{live.message}</p>}
         </div>
       )}
       {v.conditions.map((c) => (
@@ -388,6 +403,14 @@ export function OppColumn({ v, set, reload, after }: { v: Opp; set: (d: Opp) => 
           <q>{c.quote}</q>
           <span className="quiet">Your evidence: {c.evidence ? `${c.evidence.title}. ${c.evidence.body}` : "none on file."}{c.profile_field ? ` Profile field: ${c.profile_field.replace(/_/g, " ")}.` : ""} {c.rationale}</span>
           {c.question && <span className="ask">Ask the funder: {c.question}</span>}
+          {c.restricts.length > 0 && (
+            <span className="restrict" data-restricts>
+              <strong>This sentence limits or excludes</strong> ({c.restricts.join(", ")}). Read it against your own situation.{" "}
+              {c.needs_confirmation ? <>The review read it as met; it is shown as Unknown until a person confirms.{" "}
+                  <button type="button" className="btn" disabled={!canEdit} onClick={() => void confirm(c.id, "met")}>Confirm met</button>{" "}
+                  <button type="button" className="btn" disabled={!canEdit} onClick={() => void confirm(c.id, "not_met")}>It excludes us</button></>
+                : c.confirmed ? <>Confirmed as {c.confirmed.verdict === "met" ? "met" : "not met"} by {c.confirmed.by}, {fmtStamp(c.confirmed.at!)}. <button type="button" className="linkbtn" disabled={!canEdit} onClick={() => void confirm(c.id, null)}>Undo</button></> : null}
+            </span>)}
         </div>))}
       {(rv.unknowns.length > 0 || rv.questions.length > 0) && (
         <details className="open-items">
@@ -441,7 +464,7 @@ export function OppColumn({ v, set, reload, after }: { v: Opp; set: (d: Opp) => 
       </fieldset>
     </>}
     <p className="small opp-msg" role="status">{msg}</p>
-    {bad && <div role="alert"><p className="flag">{bad}</p>{!rv && <button type="button" className="btn" onClick={() => void run()}>Try again</button>}</div>}
+    {bad && <div role="alert"><p className="flag">{bad}</p>{!rv && canRun && <button type="button" className="btn" onClick={() => void run()}>Try again</button>}</div>}
   </>;
 }
 

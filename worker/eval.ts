@@ -44,7 +44,8 @@ export function scorable(v: ValidatedReview, ex: Extraction) {
   const verified = v.match.span_status === "verified";
   return {
     conditions: v.conditions.map((c) => ({ kind: c.kind, section_no: c.section_no, quote: c.quote, requirement: c.requirement, evidence_id: c.evidence_id, assessment: c.verdict, rationale: c.rationale,
-      model_assessment: c.assessment, span_status: c.span_status, span_note: c.span_note, profile_field: c.profile_field, question: c.question })),
+      model_assessment: c.assessment, span_status: c.span_status, span_note: c.span_note, profile_field: c.profile_field, question: c.question,
+      restricts: c.restricts, needs_confirmation: c.needs_confirmation })),
     match: { percent_as_written: ex.match.percent_as_written, basis: verified ? ex.match.basis : "ambiguous", section_no: ex.match.section_no, quote: ex.match.quote,
       basis_shown: verified ? ex.match.basis : "not_stated", verified, span_note: v.match.span_note },
     unknowns: v.unknowns, questions_for_funder: v.questions,

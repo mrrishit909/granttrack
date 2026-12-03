@@ -30,6 +30,36 @@ Run `bash scripts/deploy.sh` again. Every step is safe to repeat: the database i
 - **Data:** migrations only add (new tables, new columns with defaults), so the previous code runs against the newer schema. Do not write a down-migration. Before applying a migration that rewrites data, export first: `npx wrangler d1 export granttrack --remote --output backup.sql`. D1 also has point-in-time restore (`npx wrangler d1 time-travel`). Its retention window and exact flags were not checked for this account: read `npx wrangler d1 time-travel --help` before relying on it.
 - The spend cap row is inserted with `INSERT OR IGNORE`: neither a redeploy nor a rollback raises or resets it.
 
+## Pilot workspaces
+
+A pilot workspace is the only place a live (paid) eligibility review runs. It starts empty: no sample data.
+
+**Create one.** Apply migrations first (`0005` adds sign-in rate limits), then:
+
+```
+node scripts/create-pilot.mjs "Organization name" "Owner name" --tz America/Chicago --remote
+```
+
+Without `--remote` it writes to the local database. It prints the workspace ID and the invite code once. Only the SHA-256 hash of the code is stored, so a lost code cannot be recovered: delete the workspace and create a new one. Send both values to the owner by a channel you trust.
+
+**Sign in.** The owner opens `/login`, enters the workspace ID and the invite code, and stays signed in for 7 days on that browser. Five attempts per address and workspace in 15 minutes; after that sign-in is refused for the rest of the window, right code or not. There is no password, no reset and no second member.
+
+**What the owner does.** Profile and evidence records at `/organization`; paste one funding notice at `/notices` (title, funder, amount, optional deadline date, guidance text up to 60,000 characters); "Run the live eligibility review"; read each condition, confirm any whose sentence limits or excludes; record the decision; plan and export at `/season`.
+
+**When live review is off** the screen and the API say exactly why: no API key bound, kill switch on, cap reached, price table older than 45 days, or ledger unreadable. Nothing recorded is offered in its place.
+
+**Delete a pilot workspace and all its data.** There is no button. For the workspace ID:
+
+```
+for t in dismissals audit_events exports decisions jobs conditions reviews match_lines materials tasks pursuits refresh_state guidance_sections opportunities funders evidence_items org_profile members; do
+  npx wrangler d1 execute granttrack --remote --yes --command "DELETE FROM $t WHERE workspace_id = '<WORKSPACE_ID>'"
+done
+npx wrangler d1 execute granttrack --remote --yes --command "DELETE FROM workspaces WHERE id = '<WORKSPACE_ID>'"
+npx wrangler d1 execute granttrack --remote --yes --command "DELETE FROM rate_limits WHERE key LIKE 'login:%:<WORKSPACE_ID>'"
+```
+
+The table list is `WS_TABLES` in `worker/domain.ts`; keep the two in step. Ledger rows for the workspace's runs (`run_id` starts with the workspace ID) stay: they hold token counts and amounts, no document text.
+
 ## Data deletion and retention for a pilot customer
 
 - **Demo workspaces** delete themselves: each expires after 24 hours and is removed on the next demo start.
