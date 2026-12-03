@@ -510,12 +510,12 @@ app.post("/api/pursuits/:id/materials/from-review", async (c) => {
   const task = await s.db.first<{ id: string }>("SELECT id FROM tasks WHERE workspace_id = ? AND external_id = ? AND title = 'Gather required attachments'", s.ws, id);
   if (!task) return fail(c, 422, "no_task", "This plan has no \"Gather required attachments\" task. Add the items by hand and choose the task that produces each.");
   const have = new Set((await s.db.all<{ title: string }>("SELECT title FROM materials WHERE workspace_id = ? AND external_id = ?", s.ws, id)).map((m) => m.title.toLowerCase()));
-  const found = (JSON.parse(rv.materials) as { item: string; verified?: boolean; on_file?: boolean }[]).filter((m) => m.verified && !have.has(m.item.trim().slice(0, 200).toLowerCase()));
+  const found = (JSON.parse(rv.materials) as { item: string; verified?: boolean; on_file?: boolean; evidence_id?: string | null }[]).filter((m) => m.verified && !have.has(m.item.trim().slice(0, 200).toLowerCase()));
   let added = 0;
   for (const m of found) {
     if (await full(s, "materials", id)) break;
     const mid = newId("M"), title = m.item.trim().slice(0, 200);
-    await s.db.run("INSERT INTO materials (workspace_id, id, external_id, task_id, kind, title, status) VALUES (?,?,?,?,?,?,?)", s.ws, mid, id, task.id, "attachment", title, m.on_file ? "in_hand" : "missing");
+    await s.db.run("INSERT INTO materials (workspace_id, id, external_id, task_id, kind, title, status, evidence_id) VALUES (?,?,?,?,?,?,?,?)", s.ws, mid, id, task.id, "attachment", title, m.on_file ? "in_hand" : "missing", m.on_file ? m.evidence_id ?? null : null);
     have.add(title.toLowerCase());
     added++;
   }
