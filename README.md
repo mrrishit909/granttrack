@@ -55,12 +55,11 @@ Open http://localhost:8791, follow "Move the deadline and see what shifts", and 
 
 To enable live mode later: create a pilot workspace and sign-in path, set `ANTHROPIC_API_KEY` and `SESSION_SECRET` with `wrangler secret put`, confirm the model IDs and prices in `worker/meter.ts`, and run one smoke call inside the 2 USD smoke budget. The public demo stays recorded either way.
 
-## Walkthrough, examples and the Claude Code skill
+## Walkthrough, examples and the match script
 
-- **Walkthrough:** `/walkthrough` in the app, or open `walkthrough/standalone.html` from disk (one file, no network requests). `walkthrough/ARTIFACT_PROMPT.md` holds a prompt that recreates it as a Claude.ai Artifact; the Artifact itself has not been created.
+- **Walkthrough:** `/walkthrough` in the app, or open `walkthrough/standalone.html` from disk (one file, no network requests).
 - **Example output:** `examples/riverbend-checklist.csv`, `riverbend-calendar.ics`, `riverbend-export-snapshot.json` and `riverbend-decision-record.json` are what the demo script produces (`node scripts/make-example.mjs` against a local server).
-- **Skill:** `.claude/skills/check-grant-match/` teaches Claude Code to quote a match rule verbatim, classify its basis, and compute the match in exact cents with a small script. It needs no API key. In this repository it is available as `/check-grant-match`; try `/check-grant-match examples/match-check-input.md` and compare with `examples/match-check-expected.md`.
-- **As a plugin:** the repository carries `.claude-plugin/plugin.json`. To use the skill elsewhere, clone this repository and either start Claude Code with `claude --plugin-dir /path/to/granttrack`, or copy the folder `.claude/skills/check-grant-match` into your own project's `.claude/skills/`. There is no marketplace listing. Plugin loading has not been verified in a clean profile; copying the folder is the route that needs nothing else.
+- **Match script:** `node tools/check-grant-match/match.mjs 80000 20 ambiguous` computes a required match in exact integer cents under both readings of the basis (percent of total project cost and percent of the grant). It has no dependencies. `examples/match-check-input.md` is a fictional notice and `examples/match-check-expected.md` the checked answer.
 
 ## More documentation
 

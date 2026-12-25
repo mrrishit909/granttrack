@@ -1,6 +1,6 @@
-# GrantTrack: working notes for Claude Code
+# GrantTrack: developer notes
 
-Commission and plan: `~/Projects/five-builds-studio/FIVE-BUILDS.md` (section 4) and `PLAN.md`. Design: `design/granttrack/brief.md`, `prototype.html`, `design/REVIEW.md` items 1 and 4. API contract: `docs/API.md`.
+API contract: `docs/API.md`.
 
 ## Domain invariants (tests enforce these; do not weaken them)
 
@@ -39,14 +39,12 @@ Commission and plan: `~/Projects/five-builds-studio/FIVE-BUILDS.md` (section 4) 
 - No request to Grants.gov or any third party at runtime.
 
 - `walkthrough/standalone.html` is generated: edit `scripts/build-walkthrough.mjs` and rerun it. `examples/riverbend-*` come from `scripts/make-example.mjs`.
-- Do not push. The orchestrator pushes after review. Commit with the repository's configured no-reply identity only.
 
 ## Budget boundary
 
 - Hard cap for this product: 35 USD, in `migrations/0001_ledger.sql`. Smoke stage 2 USD. Nothing has been spent.
-- Never export an API key into the shell or the Claude Code process. The key lives only in the Worker environment (`.dev.vars` locally, `wrangler secret` when deployed).
+- Never export an API key into the shell. The key lives only in the Worker environment (`.dev.vars` locally, `wrangler secret` when deployed).
 - The public demo never makes a paid call, with or without a key. Tests are fixtures only.
-- Do not deploy, push or create a remote without the owner asking.
 
 ## Release checklist
 
@@ -55,4 +53,3 @@ Commission and plan: `~/Projects/five-builds-studio/FIVE-BUILDS.md` (section 4) 
 3. Replace the placeholder `database_id` in `wrangler.jsonc`; apply migrations to a disposable D1 first.
 4. Set `SESSION_SECRET` (and the API key only when live mode is being enabled) as secrets.
 5. After deploy: check `/`, a refresh on `/season`, the demo journey, CSV, ICS, the printable checklist, a 404, and that no paid call happened.
-6. Record the commit, migration state, URL and spend in `five-builds-studio/STATE.json`.

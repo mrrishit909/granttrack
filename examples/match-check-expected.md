@@ -1,6 +1,6 @@
 # Expected result for examples/match-check-input.md
 
-The arithmetic lines below are the real output of `node .claude/skills/check-grant-match/match.mjs 80000 20 ambiguous`. The questions are what the skill's steps call for on this text.
+The arithmetic lines below are the real output of `node tools/check-grant-match/match.mjs 80000 20 ambiguous`. The questions are what the skill's steps call for on this text.
 
 ```
 Match rule (verbatim): "A 20% match is required."  [section 3, Match]

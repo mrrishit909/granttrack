@@ -1,4 +1,4 @@
-# Example input for the check-grant-match skill (fictional)
+# Example input for the match check (fictional)
 
 Reviewer-confirmed figures: grant requested 80000 dollars, match 20 percent.
 

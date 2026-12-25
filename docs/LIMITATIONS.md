@@ -14,7 +14,6 @@ Stated plainly, as of this commit.
 - The live Claude call. `worker/meter.ts` and the live branch of `runJob` are type-checked and tested with replaced clients. No request has been sent to the provider. Model IDs and prices in `meter.ts` were recorded on 2026-11-29 and have not been confirmed against a real account.
 - `scripts/deploy.sh`. Syntax-checked only.
 - The CI workflow has run on GitHub (reported green by the coordinator); it was not observed by this build.
-- Installing the repository as a Claude Code plugin has not been tried in a clean profile.
 
 ## Missing
 
