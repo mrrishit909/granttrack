@@ -2,6 +2,8 @@
 
 A funding-season planner for a nonprofit development director with one colleague and limited matching funds. It answers one question before anyone drafts: pursue this opportunity or pass. Each eligibility rule sits beside the evidence on file, the match is calculated both ways when the guidance does not name its basis, and a ten-week workback calendar shows which tasks move, land in the past or overload a week when the funder's deadline changes. It exports a materials checklist and an ICS calendar. It never submits an application.
 
+Try the walkthrough in your browser (synthetic data, no sign-in, nothing is sent): https://mrrishit909.github.io/granttrack/
+
 This build is a thin working journey in **fixture mode**. All data is synthetic: Lanternworks, Riverbend, Three Counties and every person named are fictional.
 
 ## Quick start (demo mode, no accounts, no API key)
